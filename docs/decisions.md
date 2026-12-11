@@ -104,3 +104,20 @@
 
 - **Choice**: Execute one hardened ephemeral container per test case (with `finally` `docker rm -f` cleanup), stop the loop immediately if a test exits non-zero with a Python/JS `SyntaxError`, and clamp `problem.timeLimitMs` by `MAX_EXECUTION_TIMEOUT_MS` (`10s` default) and `problem.memoryLimitMb` by `MAX_RUNNER_MEMORY_MB` (`256 MB` default).
 - **Why**: Avoids wasting 4 extra container launches on broken syntax while guaranteeing bad/overly large problem limits cannot bypass host safety caps.
+
+## Phase 4 — Sandbox Hardening, Threat Model & Worker Reliability
+
+### 20. Rely on Docker's default seccomp profile instead of a custom seccomp JSON
+
+- **Choice**: Do not maintain a custom seccomp profile in Phase 4; rely on Docker's built-in default seccomp filter paired with `--cap-drop ALL`, `--security-opt no-new-privileges`, `--user 10001:10001`, `--network none`, `--read-only`, and `--pids-limit 64`.
+- **Why**: Docker's default seccomp profile already blocks ~44 high-risk syscalls (`ptrace`, `kexec_load`, `mount`, `bpf`, `unshare`, `clone` user namespaces, etc.), and every attack in `apps/worker/tests/attacks` is contained without false breaks to Python/Node stdlib syscalls. Revisit only if a new runtime requirement or attack test demonstrates a gap; for kernel-level isolation in production, the planned upgrade is gVisor (`runsc`) or Firecracker microVMs (documented in [threat-model.md](./threat-model.md)).
+
+### 21. Runner container labeling (`interviewr-runner=true`) and startup orphan sweep
+
+- **Choice**: Pass `--label interviewr-runner=true` to every ephemeral sandbox container and run `cleanupOrphanContainers()` (`docker ps -aq --filter label=interviewr-runner=true` + `docker rm -f`) on `apps/worker` startup.
+- **Why**: If a worker process is `SIGKILL`ed mid-job before its `finally` block runs, the next worker startup reclaims any stranded sandbox containers automatically without affecting MongoDB or Redis containers.
+
+### 22. BullMQ stalled-job detection and terminal failure persistence
+
+- **Choice**: Enqueue jobs with `attempts: 2`, configure explicit `lockDuration`, `stalledInterval`, and `maxStalledCount: 1` on the BullMQ `Worker`, and reconcile `worker.on('failed')` against MongoDB + Redis Pub/Sub if a job stalls past its retry limit.
+- **Why**: If a worker crashes mid-execution, BullMQ detects lock expiration and retries on a healthy worker; if retries are exhausted outside `processSubmissionJob`, the `failed` listener ensures the submission doesn't remain stuck in `running` in MongoDB or the UI.

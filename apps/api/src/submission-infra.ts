@@ -43,6 +43,8 @@ export class BullMqSubmissionQueue implements SubmissionQueue {
   async enqueue(payload: SubmissionJobPayload): Promise<void> {
     await this.queue.add('run-submission', payload, {
       jobId: payload.submissionId,
+      attempts: 2,
+      backoff: { type: 'fixed', delay: 500 },
       removeOnComplete: 1000,
       removeOnFail: 1000,
     });

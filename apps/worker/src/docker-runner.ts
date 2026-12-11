@@ -23,9 +23,14 @@ export interface RunSandboxInput {
   memoryMb?: number;
 }
 
+export const RUNNER_LABEL_KEY = 'interviewr-runner';
+export const RUNNER_LABEL_VALUE = 'true';
+export const RUNNER_LABEL = `${RUNNER_LABEL_KEY}=${RUNNER_LABEL_VALUE}`;
+
 export interface DockerControlDeps {
   spawnRun?: (args: string[]) => ChildProcess;
   execDockerControl?: (args: string[]) => Promise<void>;
+  execDockerOutput?: (args: string[]) => Promise<string>;
 }
 
 export function loadSandboxConfigFromEnv(): SandboxConfig {
@@ -113,6 +118,10 @@ export function buildDockerRunArgs(
     // target and remove the exact container.
     '--name',
     containerName,
+    // Tag every sandbox container with a dedicated label so worker startup can
+    // discover and remove orphaned containers left behind by abrupt crashes.
+    '--label',
+    RUNNER_LABEL,
     // Keep stdin open so candidate code and test input stream directly into
     // the container without mounting any host directory into the sandbox.
     '-i',
@@ -206,6 +215,47 @@ function defaultExecDockerControl(args: string[]): Promise<void> {
     proc.on('error', () => resolve());
     proc.on('close', () => resolve());
   });
+}
+
+function defaultExecDockerOutput(args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const proc = spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    proc.stdout?.on('data', (chunk: Buffer | string) => {
+      stdout += chunk.toString();
+    });
+    proc.stderr?.on('data', (chunk: Buffer | string) => {
+      stderr += chunk.toString();
+    });
+    proc.on('error', reject);
+    proc.on('close', (code) => {
+      if (code === 0) {
+        resolve(stdout);
+      } else {
+        reject(new Error(stderr.trim() || `docker ${args.join(' ')} exited with ${code}`));
+      }
+    });
+  });
+}
+
+export async function listRunnerContainers(deps: DockerControlDeps = {}): Promise<string[]> {
+  const execDockerOutput = deps.execDockerOutput ?? defaultExecDockerOutput;
+  const output = await execDockerOutput(['ps', '-aq', '--filter', `label=${RUNNER_LABEL}`]);
+  return output
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+export async function cleanupOrphanContainers(deps: DockerControlDeps = {}): Promise<string[]> {
+  const execDockerControl = deps.execDockerControl ?? defaultExecDockerControl;
+  const orphanIds = await listRunnerContainers(deps);
+  if (orphanIds.length === 0) {
+    return [];
+  }
+  await execDockerControl(['rm', '-f', ...orphanIds]);
+  return orphanIds;
 }
 
 function defaultSpawnRun(args: string[]): ChildProcess {

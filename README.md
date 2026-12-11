@@ -80,6 +80,7 @@ infra/       # Container/sandbox definitions (future phases)
 - **Phase 2A integration test** (submission validation, rate limit, `/ws/submissions`, `queued -> running -> done`): `npm run test:phase2a`
 - **Phase 2B sandbox runner test** (Docker security flags, timeout kill/rm cleanup, output truncation): `npm run test:phase2b`
 - **Phase 3 integration test** (5-problem seed + Python/JS ref solutions, interviewer-only CRUD, candidate result masking, early syntax stop, room history): `npm run test:phase3`
+- **Phase 4 sandbox attack & reliability suite** (requires Docker + Redis + built runner images): `npm run test:attacks`
 - **Build, lint, format, typecheck**:
 
   ```bash
