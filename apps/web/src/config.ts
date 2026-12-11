@@ -1,0 +1,14 @@
+export const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:4000';
+export const COLLAB_URL = import.meta.env.VITE_COLLAB_URL ?? 'http://localhost:4001';
+
+export function toWebSocketUrl(httpUrl: string): string {
+  if (httpUrl.startsWith('https://')) {
+    return `wss://${httpUrl.slice('https://'.length)}`;
+  }
+  if (httpUrl.startsWith('http://')) {
+    return `ws://${httpUrl.slice('http://'.length)}`;
+  }
+  return httpUrl;
+}
+
+export const COLLAB_WS_URL = toWebSocketUrl(COLLAB_URL);

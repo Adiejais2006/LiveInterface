@@ -1,0 +1,16 @@
+{
+  "name": "@interviewr/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@interviewr/shared": "*",
+    "dotenv": "^16.4.7"
+  }
+}

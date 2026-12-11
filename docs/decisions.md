@@ -1,0 +1,55 @@
+# Architecture & Design Decisions
+
+## Phase 0 — Monorepo & Baseline Infrastructure
+
+### 1. npm workspaces for monorepo management
+
+- **Choice**: Use native `npm` workspaces (`apps/*`, `packages/*`) instead of Turborepo, Nx, or pnpm.
+- **Why**: Zero extra package-manager setup, simple dependency hoisting, and straightforward scripts (`npm run dev`, `npm run build`, `npm run lint`) that are easy to explain and maintain.
+
+### 2. Separate `api` and `collab` processes from day one
+
+- **Choice**: `apps/api` (port 4000) and `apps/collab` (port 4001) run as independent Node.js processes, each with its own `/health` endpoint.
+- **Why**: Enforces the hard boundary between control-plane/execution queuing (`api`) and real-time editor synchronization (`collab`). Even if `api` or workers are saturated by 1,000 queued submissions, WebSocket/Yjs editor traffic stays under 250ms.
+
+### 3. Shared TypeScript contract package (`@interviewr/shared`)
+
+- **Choice**: Centralize shared TypeScript types in `packages/shared`, compiled to `dist/` with `.d.ts` declarations, and pre-built on `npm run dev` alongside a `--watch` process.
+- **Why**: Guarantees one source of truth for API payloads and service contracts between `web`, `api`, `collab`, and `worker` without complex path-aliasing hacks across Node ESM and Vite.
+
+### 4. NodeNext ESM + `tsx watch` for backend services
+
+- **Choice**: All Node services use `"type": "module"`, TypeScript `NodeNext` resolution, and `tsx watch` for hot-reloading during local development.
+- **Why**: Aligns backend TypeScript with modern Node ESM semantics and avoids slow compile-restart loops in development while keeping `tsc` builds clean for production.
+
+### 5. Root `docker-compose.yml` for stateful local dependencies
+
+- **Choice**: Place `docker-compose.yml` at the repository root for MongoDB 7 and Redis 7 (with AOF enabled).
+- **Why**: `docker compose up` works directly from the repo root with a single command. Redis AOF persistence is enabled early so BullMQ queue durability holds across restarts. Infrastructure templates for worker sandboxes will live in `infra/` in later phases.
+
+### 6. ESLint v9 flat config + Prettier
+
+- **Choice**: Single root `eslint.config.mjs` using `typescript-eslint`, React hooks/refresh rules scoped to `apps/web`, and `eslint-config-prettier`.
+- **Why**: Keeps linting consistent across frontend and backend workspaces without per-app config drift.
+
+### 7. Replace MinIO with a swappable `Storage` interface + local-filesystem backend
+
+- **Choice**: Remove MinIO from `docker-compose.yml`, `.env.example`, and `README.md`. Define a minimal `Storage` interface (`put`, `get`, `delete`) in `@interviewr/shared` (`packages/shared/src/storage.ts`) and provide `LocalFileStorage` (`packages/shared/src/local-storage.ts`, exported via `@interviewr/shared/local-storage`) backed by `STORAGE_DIR`.
+- **Why**: MinIO container images are no longer available on Docker Hub or quay.io. Keeping object storage behind a three-method interface lets local development run on disk with zero extra containers while allowing a drop-in S3-compatible implementation later. Exposing `LocalFileStorage` on its own subpath (`@interviewr/shared/local-storage`) keeps the root `@interviewr/shared` entry free of `node:fs` imports so `apps/web` remains browser-safe.
+
+## Phase 1 — Collaborative Interview Rooms
+
+### 8. SHA-256 hashed role tokens in MongoDB
+
+- **Choice**: `POST /rooms` generates separate `interviewerToken` and `candidateToken` secrets (`crypto.randomBytes(24)`), returns them once to the creator, and persists only SHA-256 hashes (`interviewerTokenHash`, `candidateTokenHash`) in MongoDB via `MongoRoomStore` (`@interviewr/shared/room-store`), verified with `crypto.timingSafeEqual`.
+- **Why**: Simple, stateless to verify against MongoDB, avoids leaking raw access tokens if database snapshots are inspected, and cleanly separates interviewer vs. candidate roles.
+
+### 9. `collab` validates WebSocket tokens directly against MongoDB
+
+- **Choice**: `apps/collab` runs a `y-websocket`-compatible server (`ws` + `yjs` + `y-protocols` + `lib0`) and validates `?token=` during the HTTP `upgrade` handshake directly against `MongoRoomStore` before calling `wss.handleUpgrade`.
+- **Why**: Keeps `collab` completely decoupled from `apps/api` at runtime. Even if `api` or execution workers experience heavy load, WebSocket room auth and live CRDT editing stay fast and unaffected.
+
+### 10. Direct `monaco-editor` + `y-monaco` with Yjs-synced language state
+
+- **Choice**: Bind `monaco-editor` directly in `RoomPage` using `y-monaco`'s `MonacoBinding` (`Y.Text('monaco')`), `WebsocketProvider`, and `Y.Map('meta')` for the active language (`python` / `javascript`), plus per-peer CSS rules for remote cursors and role labels.
+- **Why**: Avoids React wrapper version conflicts, configures Monaco web workers cleanly through Vite `?worker` imports, and keeps both code and language selection synchronized in real time across browsers.

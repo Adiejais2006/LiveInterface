@@ -1,0 +1,37 @@
+{
+  "name": "interviewr",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI-powered Technical Hiring Infrastructure",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run build --workspace=@interviewr/shared && concurrently -n shared,api,collab,worker,web -c gray,cyan,magenta,yellow,green \"npm run dev --workspace=@interviewr/shared\" \"npm run dev --workspace=@interviewr/api\" \"npm run dev --workspace=@interviewr/collab\" \"npm run dev --workspace=@interviewr/worker\" \"npm run dev --workspace=@interviewr/web\"",
+    "build": "npm run build --workspace=@interviewr/shared && npm run build --workspaces --if-present",
+    "typecheck": "npm run build --workspace=@interviewr/shared && npm run typecheck --workspaces --if-present",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "measure:latency": "node scripts/measure-collab-latency.mjs",
+    "test:phase1": "npm run build && node scripts/test-phase1.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.21.0",
+    "@types/node": "^22.13.4",
+    "concurrently": "^9.1.2",
+    "eslint": "^9.21.0",
+    "eslint-config-prettier": "^10.0.1",
+    "eslint-plugin-react-hooks": "^5.1.0",
+    "eslint-plugin-react-refresh": "^0.4.19",
+    "globals": "^15.15.0",
+    "prettier": "^3.5.2",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.24.1",
+    "ws": "^8.18.0",
+    "y-websocket": "^2.1.0",
+    "yjs": "^13.6.20"
+  }
+}
