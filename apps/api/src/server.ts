@@ -1,7 +1,11 @@
 import http from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
-import type { SubmissionStatusEvent } from '@interviewr/shared';
+import {
+  maskStatusEventForRole,
+  type RoomRole,
+  type SubmissionStatusEvent,
+} from '@interviewr/shared';
 import { createApiApp, type ApiAppDeps } from './app.js';
 import type { StatusSubscriber } from './submission-infra.js';
 
@@ -15,6 +19,11 @@ export interface ApiServerHandle {
   close: () => Promise<void>;
 }
 
+interface RoomSocket {
+  ws: WebSocket;
+  role: RoomRole;
+}
+
 function rejectUpgrade(socket: Duplex, statusCode: number, reason: string): void {
   socket.write(`HTTP/1.1 ${statusCode} ${reason}\r\nConnection: close\r\n\r\n`);
   socket.destroy();
@@ -24,17 +33,18 @@ export function createApiServer(deps: ApiServerDeps): ApiServerHandle {
   const app = createApiApp(deps);
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
-  const roomSockets = new Map<string, Set<WebSocket>>();
+  const roomSockets = new Map<string, Set<RoomSocket>>();
   let unsubscribe: (() => Promise<void>) | null = null;
 
   function broadcastStatus(event: SubmissionStatusEvent): void {
     const sockets = roomSockets.get(event.roomId);
     if (!sockets || sockets.size === 0) return;
 
-    const payload = JSON.stringify(event);
-    for (const ws of sockets) {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(payload);
+    for (const client of sockets) {
+      if (client.ws.readyState === WebSocket.OPEN) {
+        // Enforce role-based result masking on real-time WebSocket frames too.
+        const masked = maskStatusEventForRole(event, client.role);
+        client.ws.send(JSON.stringify(masked));
       }
     }
   }
@@ -67,12 +77,14 @@ export function createApiServer(deps: ApiServerDeps): ApiServerHandle {
             sockets = new Set();
             roomSockets.set(roomId, sockets);
           }
-          sockets.add(ws);
+
+          const entry: RoomSocket = { ws, role: auth.room.role };
+          sockets.add(entry);
 
           ws.on('close', () => {
             const set = roomSockets.get(roomId);
             if (!set) return;
-            set.delete(ws);
+            set.delete(entry);
             if (set.size === 0) {
               roomSockets.delete(roomId);
             }

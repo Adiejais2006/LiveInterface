@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import WebSocket from 'ws';
+import { InMemoryProblemStore } from '../packages/shared/dist/problem-store.js';
 import { InMemoryRoomStore } from '../packages/shared/dist/room-store.js';
 import { InMemorySubmissionStore } from '../packages/shared/dist/submission-store.js';
 import { createApiServer } from '../apps/api/dist/server.js';
@@ -38,6 +39,7 @@ const submissionQueue = {
 
 const apiServer = createApiServer({
   roomStore,
+  problemStore: new InMemoryProblemStore(),
   submissionStore,
   submissionQueue,
   rateLimiter,

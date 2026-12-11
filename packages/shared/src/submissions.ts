@@ -8,12 +8,32 @@ export const ROOM_RATE_LIMIT_WINDOW_MS = 60_000;
 
 export type SubmissionStatus = 'queued' | 'running' | 'done' | 'failed';
 
+export type SubmissionVerdict =
+  'accepted' | 'wrong_answer' | 'time_limit_exceeded' | 'runtime_error' | 'syntax_error';
+
+export interface TestCaseRunResult {
+  index: number;
+  isHidden: boolean;
+  passed: boolean;
+  runtimeMs: number;
+  timedOut?: boolean;
+  exitCode?: number | null;
+  input?: string;
+  expectedOutput?: string;
+  stdout?: string;
+  stderr?: string;
+}
+
 export interface SubmissionResult {
   stdout: string;
   stderr: string;
   exitCode: number | null;
   durationMs: number;
   timedOut: boolean;
+  passedCount?: number;
+  totalCount?: number;
+  verdict?: SubmissionVerdict;
+  testResults?: TestCaseRunResult[];
 }
 
 export interface SubmissionRecord {
@@ -21,6 +41,7 @@ export interface SubmissionRecord {
   roomId: string;
   role: RoomRole;
   language: RoomLanguage;
+  problemId: string | null;
   code: string;
   status: SubmissionStatus;
   result: SubmissionResult | null;
@@ -40,6 +61,7 @@ export interface SubmissionJobPayload {
   roomId: string;
   language: RoomLanguage;
   code: string;
+  problemId: string | null;
 }
 
 export interface SubmissionStatusEvent {
@@ -49,4 +71,60 @@ export interface SubmissionStatusEvent {
   status: SubmissionStatus;
   result: SubmissionResult | null;
   updatedAt: string;
+}
+
+export function maskSubmissionResultForRole(
+  result: SubmissionResult | null,
+  role: RoomRole,
+): SubmissionResult | null {
+  if (!result || role === 'interviewer' || !result.testResults) {
+    return result;
+  }
+
+  const maskedTests: TestCaseRunResult[] = result.testResults.map((tc) => {
+    if (!tc.isHidden) {
+      return tc;
+    }
+    // Candidates only receive pass/fail + runtime for hidden test cases.
+    return {
+      index: tc.index,
+      isHidden: true,
+      passed: tc.passed,
+      runtimeMs: tc.runtimeMs,
+    };
+  });
+
+  const keepSyntaxStderr = result.verdict === 'syntax_error' ? result.stderr : '';
+  const summaryStdout = `Passed ${result.passedCount ?? 0} / ${result.totalCount ?? maskedTests.length} test cases`;
+
+  return {
+    stdout: summaryStdout,
+    stderr: keepSyntaxStderr,
+    exitCode: result.exitCode,
+    durationMs: result.durationMs,
+    timedOut: result.timedOut,
+    passedCount: result.passedCount,
+    totalCount: result.totalCount,
+    verdict: result.verdict,
+    testResults: maskedTests,
+  };
+}
+
+export function maskSubmissionViewForRole(view: SubmissionView, role: RoomRole): SubmissionView {
+  if (role === 'interviewer') return view;
+  return {
+    ...view,
+    result: maskSubmissionResultForRole(view.result, role),
+  };
+}
+
+export function maskStatusEventForRole(
+  event: SubmissionStatusEvent,
+  role: RoomRole,
+): SubmissionStatusEvent {
+  if (role === 'interviewer') return event;
+  return {
+    ...event,
+    result: maskSubmissionResultForRole(event.result, role),
+  };
 }

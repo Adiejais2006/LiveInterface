@@ -7,6 +7,7 @@ export interface StoredRoom {
   interviewerTokenHash: string;
   candidateTokenHash: string;
   language: RoomLanguage;
+  problemId: string | null;
   createdAt: Date;
 }
 
@@ -18,6 +19,8 @@ export type TokenValidationResult =
 export interface RoomStore {
   createRoom(language?: RoomLanguage): Promise<CreateRoomResponse>;
   validateToken(roomId: string, token: string): Promise<TokenValidationResult>;
+  setRoomProblem(roomId: string, problemId: string | null): Promise<boolean>;
+  getRoomProblemId(roomId: string): Promise<string | null | undefined>;
 }
 
 export function hashToken(token: string): string {
@@ -48,6 +51,7 @@ function buildNewRoom(language: RoomLanguage): {
       interviewerTokenHash: hashToken(interviewerToken),
       candidateTokenHash: hashToken(candidateToken),
       language,
+      problemId: null,
       createdAt,
     },
     response: {
@@ -84,6 +88,7 @@ function checkRoomToken(doc: StoredRoom | null, token: string): TokenValidationR
       roomId: doc._id,
       role,
       language: doc.language,
+      problemId: doc.problemId ?? null,
       createdAt: doc.createdAt.toISOString(),
     },
   };
@@ -110,6 +115,17 @@ export class MongoRoomStore implements RoomStore {
     const doc = await this.collection.findOne({ _id: roomId });
     return checkRoomToken(doc, token);
   }
+
+  async setRoomProblem(roomId: string, problemId: string | null): Promise<boolean> {
+    const result = await this.collection.updateOne({ _id: roomId }, { $set: { problemId } });
+    return result.matchedCount > 0;
+  }
+
+  async getRoomProblemId(roomId: string): Promise<string | null | undefined> {
+    const doc = await this.collection.findOne({ _id: roomId }, { projection: { problemId: 1 } });
+    if (!doc) return undefined;
+    return doc.problemId ?? null;
+  }
 }
 
 /**
@@ -127,5 +143,18 @@ export class InMemoryRoomStore implements RoomStore {
   async validateToken(roomId: string, token: string): Promise<TokenValidationResult> {
     const doc = this.rooms.get(roomId) ?? null;
     return checkRoomToken(doc, token);
+  }
+
+  async setRoomProblem(roomId: string, problemId: string | null): Promise<boolean> {
+    const doc = this.rooms.get(roomId);
+    if (!doc) return false;
+    doc.problemId = problemId;
+    return true;
+  }
+
+  async getRoomProblemId(roomId: string): Promise<string | null | undefined> {
+    const doc = this.rooms.get(roomId);
+    if (!doc) return undefined;
+    return doc.problemId ?? null;
   }
 }

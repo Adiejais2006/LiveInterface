@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import WebSocket from 'ws';
+import { InMemoryProblemStore } from '../packages/shared/dist/problem-store.js';
 import { InMemoryRoomStore } from '../packages/shared/dist/room-store.js';
 import { InMemorySubmissionStore } from '../packages/shared/dist/submission-store.js';
 import { createApiApp } from '../apps/api/dist/app.js';
@@ -12,6 +13,7 @@ const store = new InMemoryRoomStore();
 const statusBus = new InMemoryStatusBus();
 const apiApp = createApiApp({
   roomStore: store,
+  problemStore: new InMemoryProblemStore(),
   submissionStore: new InMemorySubmissionStore(),
   submissionQueue: { async enqueue() {}, async close() {} },
   rateLimiter: new InMemoryRoomRateLimiter(),

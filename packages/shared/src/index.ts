@@ -22,11 +22,27 @@ export type {
   ValidateRoomResponse,
 } from './rooms.js';
 export {
+  PROBLEM_DIFFICULTIES,
+  isProblemDifficulty,
+  maskProblemForRole,
+  normalizeOutput,
+} from './problems.js';
+export type {
+  CreateProblemInput,
+  Problem,
+  ProblemDifficulty,
+  TestCase,
+  UpdateProblemInput,
+} from './problems.js';
+export {
   MAX_CODE_BYTES,
   ROOM_RATE_LIMIT_MAX,
   ROOM_RATE_LIMIT_WINDOW_MS,
   SUBMISSIONS_QUEUE_NAME,
   SUBMISSION_STATUS_CHANNEL,
+  maskStatusEventForRole,
+  maskSubmissionResultForRole,
+  maskSubmissionViewForRole,
 } from './submissions.js';
 export type {
   CreateSubmissionRequest,
@@ -35,5 +51,7 @@ export type {
   SubmissionResult,
   SubmissionStatus,
   SubmissionStatusEvent,
+  SubmissionVerdict,
   SubmissionView,
+  TestCaseRunResult,
 } from './submissions.js';

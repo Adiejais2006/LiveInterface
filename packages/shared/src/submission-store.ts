@@ -13,6 +13,7 @@ export interface StoredSubmission {
   roomId: string;
   role: RoomRole;
   language: RoomLanguage;
+  problemId: string | null;
   code: string;
   status: SubmissionStatus;
   result: SubmissionResult | null;
@@ -24,12 +25,14 @@ export interface CreateSubmissionInput {
   roomId: string;
   role: RoomRole;
   language: RoomLanguage;
+  problemId?: string | null;
   code: string;
 }
 
 export interface SubmissionStore {
   createSubmission(input: CreateSubmissionInput): Promise<SubmissionRecord>;
   getSubmission(roomId: string, submissionId: string): Promise<SubmissionRecord | null>;
+  listRoomSubmissions(roomId: string, limit?: number): Promise<SubmissionRecord[]>;
   updateSubmissionStatus(
     submissionId: string,
     status: SubmissionStatus,
@@ -43,6 +46,7 @@ export function toSubmissionView(record: SubmissionRecord): SubmissionView {
     roomId: record.roomId,
     role: record.role,
     language: record.language,
+    problemId: record.problemId,
     status: record.status,
     result: record.result,
     createdAt: record.createdAt,
@@ -56,6 +60,7 @@ function toRecord(doc: StoredSubmission): SubmissionRecord {
     roomId: doc.roomId,
     role: doc.role,
     language: doc.language,
+    problemId: doc.problemId ?? null,
     code: doc.code,
     status: doc.status,
     result: doc.result,
@@ -78,6 +83,7 @@ export class MongoSubmissionStore implements SubmissionStore {
       roomId: input.roomId,
       role: input.role,
       language: input.language,
+      problemId: input.problemId ?? null,
       code: input.code,
       status: 'queued',
       result: null,
@@ -92,6 +98,15 @@ export class MongoSubmissionStore implements SubmissionStore {
   async getSubmission(roomId: string, submissionId: string): Promise<SubmissionRecord | null> {
     const doc = await this.collection.findOne({ _id: submissionId, roomId });
     return doc ? toRecord(doc) : null;
+  }
+
+  async listRoomSubmissions(roomId: string, limit = 25): Promise<SubmissionRecord[]> {
+    const docs = await this.collection
+      .find({ roomId })
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .toArray();
+    return docs.map(toRecord);
   }
 
   async updateSubmissionStatus(
@@ -118,6 +133,7 @@ export class InMemorySubmissionStore implements SubmissionStore {
       roomId: input.roomId,
       role: input.role,
       language: input.language,
+      problemId: input.problemId ?? null,
       code: input.code,
       status: 'queued',
       result: null,
@@ -132,6 +148,14 @@ export class InMemorySubmissionStore implements SubmissionStore {
     const doc = this.submissions.get(submissionId);
     if (!doc || doc.roomId !== roomId) return null;
     return toRecord(doc);
+  }
+
+  async listRoomSubmissions(roomId: string, limit = 25): Promise<SubmissionRecord[]> {
+    return Array.from(this.submissions.values())
+      .filter((doc) => doc.roomId === roomId)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .slice(0, limit)
+      .map(toRecord);
   }
 
   async updateSubmissionStatus(

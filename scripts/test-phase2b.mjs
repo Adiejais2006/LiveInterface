@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import {
   buildContainerName,
   buildDockerRunArgs,
+  buildNodeBootstrap,
+  buildPythonBootstrap,
+  buildStdinFrame,
   runInDockerSandbox,
 } from '../apps/worker/dist/docker-runner.js';
 
@@ -22,8 +29,10 @@ function createFakeChild() {
 
 const config = {
   timeoutMs: 120,
+  maxTimeoutMs: 5000,
   maxOutputBytes: 32,
   memoryMb: 128,
+  maxMemoryMb: 256,
   cpus: 0.5,
   pidsLimit: 64,
   pythonImage: 'interviewr-runner-python:latest',
@@ -52,6 +61,12 @@ for (const required of [
 assert.equal(joined.includes('docker.sock'), false);
 assert.equal(joined.includes(' -v '), false);
 assert.equal(joined.includes('--volume'), false);
+
+// Verify stdin framing keeps base64 code on line 1 and test input after newline
+const frame = buildStdinFrame('print("hi")', '2 7 11 15\n9\n');
+const newlineIdx = frame.indexOf('\n');
+assert.equal(Buffer.from(frame.slice(0, newlineIdx), 'base64').toString('utf8'), 'print("hi")');
+assert.equal(frame.slice(newlineIdx + 1), '2 7 11 15\n9\n');
 
 // 2. Verify output capture + truncation + finally container removal
 {
@@ -109,6 +124,67 @@ assert.equal(joined.includes('--volume'), false);
     ['kill', 'interviewr-run-loop-1'],
     ['rm', '-f', 'interviewr-run-loop-1'],
   ]);
+}
+
+// 4. Verify base64 decoding + separate stdin delivery through runInDockerSandbox
+// for both Node (JavaScript) and Python echo programs
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'interviewr-boot-'));
+try {
+  const mainJsPath = path.join(tmpDir, 'main.js');
+  const nodeEchoCode = [
+    "const fs = require('fs');",
+    "const input = fs.readFileSync(0, 'utf8');",
+    'process.stdout.write(input);',
+  ].join('\n');
+
+  const nodeRes = await runInDockerSandbox(
+    {
+      submissionId: 'echo-node-1',
+      language: 'javascript',
+      code: nodeEchoCode,
+      stdin: 'hello from node stdin\nline 2\n',
+    },
+    { ...config, maxOutputBytes: 4096 },
+    {
+      spawnRun: () =>
+        spawn(process.execPath, ['-e', buildNodeBootstrap(mainJsPath)], {
+          stdio: ['pipe', 'pipe', 'pipe'],
+        }),
+      execDockerControl: async () => {},
+    },
+  );
+  assert.equal(nodeRes.exitCode, 0);
+  assert.equal(nodeRes.stderr, '');
+  assert.equal(nodeRes.stdout, 'hello from node stdin\nline 2\n');
+  assert.equal(fs.readFileSync(mainJsPath, 'utf8'), nodeEchoCode);
+
+  const mainPyPath = path.join(tmpDir, 'main.py');
+  const pythonCmd =
+    spawnSync('python3', ['--version'], { stdio: 'ignore' }).status === 0 ? 'python3' : 'python';
+  const pyEchoCode = 'import sys\nsys.stdout.write(sys.stdin.read())';
+
+  const pyRes = await runInDockerSandbox(
+    {
+      submissionId: 'echo-py-1',
+      language: 'python',
+      code: pyEchoCode,
+      stdin: 'hello from python stdin\nline 2\n',
+    },
+    { ...config, maxOutputBytes: 4096 },
+    {
+      spawnRun: () =>
+        spawn(pythonCmd, ['-u', '-c', buildPythonBootstrap(mainPyPath)], {
+          stdio: ['pipe', 'pipe', 'pipe'],
+        }),
+      execDockerControl: async () => {},
+    },
+  );
+  assert.equal(pyRes.exitCode, 0);
+  assert.equal(pyRes.stderr, '');
+  assert.equal(pyRes.stdout.replace(/\r\n/g, '\n'), 'hello from python stdin\nline 2\n');
+  assert.equal(fs.readFileSync(mainPyPath, 'utf8'), pyEchoCode);
+} finally {
+  fs.rmSync(tmpDir, { recursive: true, force: true });
 }
 
 console.log('Phase 2B sandbox runner tests passed');

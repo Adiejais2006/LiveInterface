@@ -87,3 +87,20 @@
 
 - **Choice**: Cap captured `stdout` and `stderr` independently at `MAX_OUTPUT_BYTES` (default `64 KB`) inside `BoundedOutputBuffer`, appending a truncation marker once the cap is reached.
 - **Why**: Prevents noisy infinite loops (`while True: print(...)`) from exhausting worker Node.js heap memory before the wall-clock timeout fires.
+
+## Phase 3 — Problem Bank & Test-Case Runner
+
+### 17. Base64-framed stdin bootstrap for code + test input
+
+- **Choice**: Frame `stdin` into the runner container as `<base64(code)>\n<testInput>`. Small unbuffered bootstrap scripts inside `python.Dockerfile` (`/opt/bootstrap.py`) and `node.Dockerfile` (`/opt/bootstrap.mjs`) read only line 1 into `/tmp/main.{py,js}` and hand the exact remaining `stdin` stream to the candidate's program.
+- **Why**: Satisfies both "pass code without host directory mounts" and "candidate code reads test input from stdin with no custom harness", while avoiding `ARG_MAX` limits and shell-quoting hazards.
+
+### 18. Role-enforced problem access and result masking in both REST and WebSocket
+
+- **Choice**: Centralize `maskProblemForRole`, `maskSubmissionResultForRole`, and `maskStatusEventForRole` in `@interviewr/shared`. `apps/api` strips hidden test cases on `GET /rooms/:id/problem` for candidates, requires an interviewer token for Problem CRUD and `POST /rooms/:id/problem`, and masks hidden test inputs/outputs/stdout on both REST responses and `/ws/submissions` frames per connected socket role.
+- **Why**: Enforcing masking on the server across HTTP and WebSocket prevents candidates from inspecting hidden test data via DevTools network frames.
+
+### 19. Early termination on syntax/compile error and global timeout ceiling
+
+- **Choice**: Execute one hardened ephemeral container per test case (with `finally` `docker rm -f` cleanup), stop the loop immediately if a test exits non-zero with a Python/JS `SyntaxError`, and clamp `problem.timeLimitMs` by `MAX_EXECUTION_TIMEOUT_MS` (`10s` default) and `problem.memoryLimitMb` by `MAX_RUNNER_MEMORY_MB` (`256 MB` default).
+- **Why**: Avoids wasting 4 extra container launches on broken syntax while guaranteeing bad/overly large problem limits cannot bypass host safety caps.

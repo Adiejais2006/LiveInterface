@@ -21,6 +21,14 @@
     "./submission-store": {
       "types": "./dist/submission-store.d.ts",
       "default": "./dist/submission-store.js"
+    },
+    "./problem-store": {
+      "types": "./dist/problem-store.d.ts",
+      "default": "./dist/problem-store.js"
+    },
+    "./seed-problems": {
+      "types": "./dist/seed-problems.d.ts",
+      "default": "./dist/seed-problems.js"
     }
   },
   "scripts": {

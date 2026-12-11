@@ -9,6 +9,7 @@ import {
   SUBMISSION_STATUS_CHANNEL,
   type SubmissionJobPayload,
 } from '@interviewr/shared';
+import { MongoProblemStore } from '@interviewr/shared/problem-store';
 import { MongoSubmissionStore } from '@interviewr/shared/submission-store';
 import { processSubmissionJob } from './processor.js';
 
@@ -25,7 +26,9 @@ console.log('[worker] connected to MongoDB');
 
 const bullConnection = new Redis(redisUrl, { maxRetriesPerRequest: null });
 const statusPublisher = new Redis(redisUrl);
-const submissionStore = new MongoSubmissionStore(mongoClient.db());
+const db = mongoClient.db();
+const problemStore = new MongoProblemStore(db);
+const submissionStore = new MongoSubmissionStore(db);
 
 const worker = new Worker<SubmissionJobPayload>(
   SUBMISSIONS_QUEUE_NAME,
@@ -33,6 +36,7 @@ const worker = new Worker<SubmissionJobPayload>(
     console.log(`[worker] processing submission ${job.data.submissionId} (${job.data.language})`);
     await processSubmissionJob(job.data, {
       submissionStore,
+      problemStore,
       publishStatus: async (event) => {
         await statusPublisher.publish(SUBMISSION_STATUS_CHANNEL, JSON.stringify(event));
       },

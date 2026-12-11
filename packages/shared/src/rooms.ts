@@ -24,5 +24,6 @@ export interface ValidateRoomResponse {
   roomId: string;
   role: RoomRole;
   language: RoomLanguage;
+  problemId: string | null;
   createdAt: string;
 }

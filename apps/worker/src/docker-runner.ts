@@ -4,8 +4,10 @@ import type { RoomLanguage, SubmissionResult } from '@interviewr/shared';
 
 export interface SandboxConfig {
   timeoutMs: number;
+  maxTimeoutMs: number;
   maxOutputBytes: number;
   memoryMb: number;
+  maxMemoryMb: number;
   cpus: number;
   pidsLimit: number;
   pythonImage: string;
@@ -16,6 +18,9 @@ export interface RunSandboxInput {
   submissionId: string;
   language: RoomLanguage;
   code: string;
+  stdin?: string;
+  timeoutMs?: number;
+  memoryMb?: number;
 }
 
 export interface DockerControlDeps {
@@ -24,10 +29,20 @@ export interface DockerControlDeps {
 }
 
 export function loadSandboxConfigFromEnv(): SandboxConfig {
+  const maxTimeoutMs = Math.max(500, Number(process.env.MAX_EXECUTION_TIMEOUT_MS ?? 10_000));
+  const timeoutMs = Math.min(
+    maxTimeoutMs,
+    Math.max(500, Number(process.env.EXECUTION_TIMEOUT_MS ?? 5000)),
+  );
+  const maxMemoryMb = Math.max(32, Number(process.env.MAX_RUNNER_MEMORY_MB ?? 256));
+  const memoryMb = Math.min(maxMemoryMb, Math.max(32, Number(process.env.RUNNER_MEMORY_MB ?? 128)));
+
   return {
-    timeoutMs: Math.max(500, Number(process.env.EXECUTION_TIMEOUT_MS ?? 5000)),
+    timeoutMs,
+    maxTimeoutMs,
     maxOutputBytes: Math.max(1024, Number(process.env.MAX_OUTPUT_BYTES ?? 65_536)),
-    memoryMb: Math.max(32, Number(process.env.RUNNER_MEMORY_MB ?? 128)),
+    memoryMb,
+    maxMemoryMb,
     cpus: Math.max(0.1, Number(process.env.RUNNER_CPUS ?? 0.5)),
     pidsLimit: Math.max(16, Number(process.env.RUNNER_PIDS_LIMIT ?? 64)),
     pythonImage: process.env.PYTHON_RUNNER_IMAGE ?? 'interviewr-runner-python:latest',
@@ -35,18 +50,62 @@ export function loadSandboxConfigFromEnv(): SandboxConfig {
   };
 }
 
-export function buildContainerName(submissionId: string): string {
-  const safeId = submissionId.replace(/[^a-zA-Z0-9_.-]/g, '');
+export function buildContainerName(runId: string): string {
+  const safeId = runId.replace(/[^a-zA-Z0-9_.-]/g, '');
   return `interviewr-run-${safeId || Date.now()}`;
+}
+
+export function buildStdinFrame(code: string, stdin = ''): string {
+  const encodedCode = Buffer.from(code, 'utf8').toString('base64');
+  return `${encodedCode}\n${stdin}`;
+}
+
+export function buildNodeBootstrap(targetPath = '/tmp/main.js'): string {
+  return [
+    'const { spawnSync } = require("node:child_process");',
+    'const fs = require("node:fs");',
+    'const bytes = [];',
+    'const one = Buffer.alloc(1);',
+    'while (true) {',
+    '  let n = 0;',
+    '  try { n = fs.readSync(0, one, 0, 1, null); } catch (e) { if (e.code === "EAGAIN") continue; throw e; }',
+    '  if (n === 0 || one[0] === 0x0a) break;',
+    '  bytes.push(one[0]);',
+    '}',
+    'const decoded = Buffer.from(Buffer.from(bytes).toString("ascii"), "base64");',
+    `fs.writeFileSync(${JSON.stringify(targetPath)}, decoded);`,
+    `const res = spawnSync(process.execPath, [${JSON.stringify(targetPath)}], { stdio: "inherit" });`,
+    'process.exit(res.status ?? 1);',
+  ].join('\n');
+}
+
+export function buildPythonBootstrap(targetPath = '/tmp/main.py'): string {
+  return [
+    'import base64, os, subprocess, sys',
+    'buf = bytearray()',
+    'while True:',
+    '    b = os.read(0, 1)',
+    '    if not b or b == b"\\n":',
+    '        break',
+    '    buf.extend(b)',
+    `with open(${JSON.stringify(targetPath)}, "wb") as f:`,
+    '    f.write(base64.b64decode(bytes(buf)))',
+    `sys.exit(subprocess.run([sys.executable, "-u", ${JSON.stringify(targetPath)}]).returncode)`,
+  ].join('\n');
 }
 
 export function buildDockerRunArgs(
   containerName: string,
   language: RoomLanguage,
   config: SandboxConfig,
+  overrideMemoryMb?: number,
 ): string[] {
   const image = language === 'python' ? config.pythonImage : config.nodeImage;
-  const memoryFlag = `${config.memoryMb}m`;
+  const effectiveMemoryMb = Math.min(
+    config.maxMemoryMb,
+    Math.max(32, overrideMemoryMb ?? config.memoryMb),
+  );
+  const memoryFlag = `${effectiveMemoryMb}m`;
 
   return [
     'run',
@@ -54,8 +113,8 @@ export function buildDockerRunArgs(
     // target and remove the exact container.
     '--name',
     containerName,
-    // Keep stdin open so candidate code streams directly into the container
-    // without mounting any host directory into the sandbox.
+    // Keep stdin open so candidate code and test input stream directly into
+    // the container without mounting any host directory into the sandbox.
     '-i',
     // Disable all container networking; prevents SSRF, data exfiltration,
     // reverse shells, and probing internal API/Redis/MongoDB services.
@@ -96,7 +155,15 @@ export function buildDockerRunArgs(
     // prevents local privilege escalation inside the sandbox.
     '--security-opt',
     'no-new-privileges',
+    // Override the container entrypoint so base64-encoded code on stdin line 1
+    // is always decoded into /tmp/main.{py,js} before execution (even if an
+    // older image tag is cached), leaving remaining stdin for test input.
+    '--entrypoint',
+    language === 'python' ? 'python3' : 'node',
     image,
+    ...(language === 'python'
+      ? ['-u', '-c', buildPythonBootstrap('/tmp/main.py')]
+      : ['-e', buildNodeBootstrap('/tmp/main.js')]),
   ];
 }
 
@@ -153,8 +220,12 @@ export async function runInDockerSandbox(
   const spawnRun = deps.spawnRun ?? defaultSpawnRun;
   const execDockerControl = deps.execDockerControl ?? defaultExecDockerControl;
 
+  const effectiveTimeoutMs = Math.min(
+    config.maxTimeoutMs,
+    Math.max(500, input.timeoutMs ?? config.timeoutMs),
+  );
   const containerName = buildContainerName(input.submissionId);
-  const args = buildDockerRunArgs(containerName, input.language, config);
+  const args = buildDockerRunArgs(containerName, input.language, config, input.memoryMb);
   const startedAt = performance.now();
 
   const stdoutBuffer = new BoundedOutputBuffer(config.maxOutputBytes);
@@ -171,7 +242,7 @@ export async function runInDockerSandbox(
         timedOut = true;
         void execDockerControl(['kill', containerName]);
         child.kill('SIGKILL');
-      }, config.timeoutMs);
+      }, effectiveTimeoutMs);
 
       child.stdout?.on('data', (chunk: Buffer | string) => {
         stdoutBuffer.append(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
@@ -193,13 +264,13 @@ export async function runInDockerSandbox(
         resolve(code);
       });
 
-      child.stdin?.end(input.code, 'utf8');
+      child.stdin?.end(buildStdinFrame(input.code, input.stdin), 'utf8');
     });
 
     const durationMs = Math.round(performance.now() - startedAt);
     let stderr = stderrBuffer.toString();
     if (timedOut) {
-      const timeoutNote = `Execution timed out after ${config.timeoutMs}ms and container was killed.`;
+      const timeoutNote = `Execution timed out after ${effectiveTimeoutMs}ms and container was killed.`;
       stderr = stderr ? `${stderr}\n${timeoutNote}` : timeoutNote;
     }
 

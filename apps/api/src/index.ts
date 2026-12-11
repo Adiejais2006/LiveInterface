@@ -3,7 +3,9 @@ import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { Redis } from 'ioredis';
 import { MongoClient } from 'mongodb';
+import { MongoProblemStore } from '@interviewr/shared/problem-store';
 import { MongoRoomStore } from '@interviewr/shared/room-store';
+import { SEED_PROBLEM_INPUTS } from '@interviewr/shared/seed-problems';
 import { MongoSubmissionStore } from '@interviewr/shared/submission-store';
 import { createApiServer } from './server.js';
 import { BullMqSubmissionQueue, RedisRoomRateLimiter, RedisStatusBus } from './submission-infra.js';
@@ -20,14 +22,21 @@ const mongoClient = new MongoClient(mongoUri);
 await mongoClient.connect();
 console.log('[api] connected to MongoDB');
 
+const db = mongoClient.db();
+const problemStore = new MongoProblemStore(db);
+const seededCount = await problemStore.seedIfEmpty(SEED_PROBLEM_INPUTS);
+if (seededCount > 0) {
+  console.log(`[api] seeded ${seededCount} problems into MongoDB`);
+}
+
 const redisConnection = new Redis(redisUrl, { maxRetriesPerRequest: null });
 const statusBus = new RedisStatusBus(redisUrl);
 const submissionQueue = new BullMqSubmissionQueue(redisConnection);
 const rateLimiter = new RedisRoomRateLimiter(redisConnection);
 
-const db = mongoClient.db();
 const apiServer = createApiServer({
   roomStore: new MongoRoomStore(db),
+  problemStore,
   submissionStore: new MongoSubmissionStore(db),
   submissionQueue,
   rateLimiter,
