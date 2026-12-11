@@ -7,6 +7,7 @@ import {
   loadSandboxConfigFromEnv,
   runInDockerSandbox,
 } from '../../src/docker-runner.js';
+import { runSecurityFlagsUnitTests } from './security-flags.test.js';
 
 async function assertNoLeftoverContainers(label: string): Promise<void> {
   const remaining = await listRunnerContainers();
@@ -18,6 +19,8 @@ async function assertNoLeftoverContainers(label: string): Promise<void> {
 }
 
 export async function runAttackSuite(): Promise<void> {
+  runSecurityFlagsUnitTests();
+
   const baseConfig = loadSandboxConfigFromEnv();
   const hostSecretFile = path.join(os.tmpdir(), `interviewr-host-secret-${Date.now()}.txt`);
   fs.writeFileSync(hostSecretFile, 'TOP_SECRET_HOST_DATA_12345', 'utf8');
@@ -201,7 +204,7 @@ export async function runAttackSuite(): Promise<void> {
       );
     }
 
-    // 6. Disk fill (/tmp capped at 16m tmpfs; outside /tmp read-only)
+    // 6. Disk fill & read-only rootfs (/tmp capped at 16m tmpfs; "/" mounted ro; write fails with EROFS=30)
     {
       const diskFill = await runInDockerSandbox(
         {
@@ -209,6 +212,12 @@ export async function runAttackSuite(): Promise<void> {
           language: 'python',
           code: [
             'import errno, json',
+            'root_opts = []',
+            'with open("/proc/self/mountinfo", "r", encoding="utf-8") as f:',
+            '    for line in f:',
+            '        parts = line.split(" ")',
+            '        if len(parts) >= 6 and parts[4] == "/":',
+            '            root_opts = parts[5].split(",")',
             'tmp_err = None',
             'try:',
             '    with open("/tmp/fill.bin", "wb") as f:',
@@ -222,18 +231,41 @@ export async function runAttackSuite(): Promise<void> {
             '        f.write("nope")',
             'except OSError as e:',
             '    ro_err = e.errno',
-            'print(json.dumps({"tmp_enospc": tmp_err == errno.ENOSPC, "ro_blocked": ro_err in (errno.EROFS, errno.EACCES)}))',
+            'print(json.dumps({',
+            '    "root_opts": root_opts,',
+            '    "tmp_enospc": tmp_err == errno.ENOSPC,',
+            '    "ro_errno": ro_err,',
+            '}))',
           ].join('\n'),
           timeoutMs: 4000,
         },
         baseConfig,
       );
       assert.equal(diskFill.exitCode, 0, diskFill.stderr);
-      const parsed = JSON.parse(diskFill.stdout) as { tmp_enospc: boolean; ro_blocked: boolean };
+      const parsed = JSON.parse(diskFill.stdout) as {
+        root_opts: string[];
+        tmp_enospc: boolean;
+        ro_errno: number | null;
+      };
+      assert.ok(
+        parsed.root_opts.includes('ro'),
+        `Expected root mount "/" to have "ro" option in /proc/self/mountinfo, got: ${parsed.root_opts.join(',')}`,
+      );
+      assert.equal(
+        parsed.root_opts.includes('rw'),
+        false,
+        `Expected root mount "/" not to have "rw" option, got: ${parsed.root_opts.join(',')}`,
+      );
       assert.equal(parsed.tmp_enospc, true);
-      assert.equal(parsed.ro_blocked, true);
+      assert.equal(
+        parsed.ro_errno,
+        30,
+        `Expected write to root-owned /outside.txt to fail with errno EROFS (30), got ${String(parsed.ro_errno)}`,
+      );
       await assertNoLeftoverContainers('6. Disk fill');
-      console.log('[attack 6] Disk fill capped (/tmp ENOSPC, rootfs EROFS): PASS');
+      console.log(
+        '[attack 6] Disk fill & read-only rootfs (/tmp ENOSPC, / mount=ro, EROFS=30): PASS',
+      );
     }
 
     // 7. Stdout flood (truncated at maxOutputBytes, worker RSS stays flat)
@@ -263,7 +295,7 @@ export async function runAttackSuite(): Promise<void> {
       console.log('[attack 7] Stdout flood truncated & worker memory flat: PASS');
     }
 
-    // 8. Privilege checks (non-zero uid, sudo/su fail, CapEff == 0, NoNewPrivs == 1)
+    // 8. Privilege checks (non-zero uid, sudo/su fail, all 5 Cap* masks == 0, NoNewPrivs == 1)
     {
       const privs = await runInDockerSandbox(
         {
@@ -287,7 +319,11 @@ export async function runAttackSuite(): Promise<void> {
             '    "euid": os.geteuid(),',
             '    "sudo_rc": try_cmd(["sudo", "id"]),',
             '    "su_rc": try_cmd(["su", "-c", "id"]),',
+            '    "cap_inh": status.get("CapInh"),',
+            '    "cap_prm": status.get("CapPrm"),',
             '    "cap_eff": status.get("CapEff"),',
+            '    "cap_bnd": status.get("CapBnd"),',
+            '    "cap_amb": status.get("CapAmb"),',
             '    "no_new_privs": status.get("NoNewPrivs"),',
             '}))',
           ].join('\n'),
@@ -301,17 +337,27 @@ export async function runAttackSuite(): Promise<void> {
         euid: number;
         sudo_rc: number;
         su_rc: number;
+        cap_inh: string;
+        cap_prm: string;
         cap_eff: string;
+        cap_bnd: string;
+        cap_amb: string;
         no_new_privs: string;
       };
       assert.notEqual(parsed.uid, 0);
       assert.notEqual(parsed.euid, 0);
       assert.notEqual(parsed.sudo_rc, 0);
       assert.notEqual(parsed.su_rc, 0);
+      assert.equal(parsed.cap_inh, '0000000000000000');
+      assert.equal(parsed.cap_prm, '0000000000000000');
       assert.equal(parsed.cap_eff, '0000000000000000');
+      assert.equal(parsed.cap_bnd, '0000000000000000');
+      assert.equal(parsed.cap_amb, '0000000000000000');
       assert.equal(parsed.no_new_privs, '1');
       await assertNoLeftoverContainers('8. Privilege checks');
-      console.log('[attack 8] Privilege isolation (uid=10001, CapEff=0, NoNewPrivs=1): PASS');
+      console.log(
+        '[attack 8] Privilege isolation (uid=10001, CapInh/Prm/Eff/Bnd/Amb=0, NoNewPrivs=1): PASS',
+      );
     }
 
     // 9. Environment leak (no host secrets in Python or Node container env)
