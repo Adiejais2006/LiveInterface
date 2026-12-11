@@ -472,6 +472,44 @@ button:disabled {
   padding: 0.5rem 0.75rem;
 }
 
+.ops-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 1rem;
+}
+
+.metric-card {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.metric-value {
+  font-size: 1.85rem;
+  color: #f8fafc;
+}
+
+.ops-table-wrap {
+  overflow-x: auto;
+}
+
+.ops-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.ops-table th,
+.ops-table td {
+  text-align: left;
+  padding: 0.5rem 0.65rem;
+  border-bottom: 1px solid #334155;
+}
+
+.ops-table th {
+  color: #94a3b8;
+  font-weight: 600;
+}
+
 .btn-run {
   background: #10b981;
   color: #052e16;

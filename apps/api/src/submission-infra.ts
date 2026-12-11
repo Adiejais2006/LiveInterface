@@ -9,8 +9,15 @@ import {
   type SubmissionStatusEvent,
 } from '@interviewr/shared';
 
+export interface QueueMetrics {
+  queueDepth: number;
+  activeJobs: number;
+  activeWorkers: number;
+}
+
 export interface SubmissionQueue {
   enqueue(payload: SubmissionJobPayload): Promise<void>;
+  getMetrics?: () => Promise<QueueMetrics>;
   close(): Promise<void>;
 }
 
@@ -33,8 +40,10 @@ export interface StatusSubscriber {
 
 export class BullMqSubmissionQueue implements SubmissionQueue {
   private readonly queue: Queue<SubmissionJobPayload>;
+  private readonly redis: Redis;
 
   constructor(connection: Redis) {
+    this.redis = connection;
     this.queue = new Queue<SubmissionJobPayload>(SUBMISSIONS_QUEUE_NAME, {
       connection,
     });
@@ -50,8 +59,28 @@ export class BullMqSubmissionQueue implements SubmissionQueue {
     });
   }
 
+  async getMetrics(): Promise<QueueMetrics> {
+    const counts = await this.queue.getJobCounts('waiting', 'active', 'delayed');
+    const hbKeys = await this.redis.keys('worker:hb:*');
+    let workerCount = hbKeys.length;
+    if (workerCount === 0) {
+      workerCount = await this.queue.getWorkersCount().catch(() => 0);
+    }
+    return {
+      queueDepth: (counts.waiting ?? 0) + (counts.delayed ?? 0),
+      activeJobs: counts.active ?? 0,
+      activeWorkers: workerCount,
+    };
+  }
+
   async close(): Promise<void> {
     await this.queue.close();
+  }
+}
+
+export class NoopRateLimiter implements RoomRateLimiter {
+  async consume(): Promise<RateLimitResult> {
+    return { allowed: true, retryAfterSeconds: 0 };
   }
 }
 

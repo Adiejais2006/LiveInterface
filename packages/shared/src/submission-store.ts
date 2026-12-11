@@ -29,6 +29,15 @@ export interface CreateSubmissionInput {
   code: string;
 }
 
+export interface OpsWindowStats {
+  jobsPerMin: number;
+  avgEndToEndLatencyMs: number;
+  p95EndToEndLatencyMs: number;
+  avgExecutionMs: number;
+  recentCompletedCount: number;
+  recentFailedCount: number;
+}
+
 export interface SubmissionStore {
   createSubmission(input: CreateSubmissionInput): Promise<SubmissionRecord>;
   getSubmission(roomId: string, submissionId: string): Promise<SubmissionRecord | null>;
@@ -38,6 +47,7 @@ export interface SubmissionStore {
     status: SubmissionStatus,
     result?: SubmissionResult | null,
   ): Promise<SubmissionRecord | null>;
+  getOpsWindowStats(windowMs?: number): Promise<OpsWindowStats>;
 }
 
 export function toSubmissionView(record: SubmissionRecord): SubmissionView {
@@ -51,6 +61,46 @@ export function toSubmissionView(record: SubmissionRecord): SubmissionView {
     result: record.result,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
+  };
+}
+
+function computeOpsStats(docs: StoredSubmission[], windowMs: number): OpsWindowStats {
+  const cutoff = Date.now() - windowMs;
+  const recent = docs.filter(
+    (d) => (d.status === 'done' || d.status === 'failed') && d.updatedAt.getTime() >= cutoff,
+  );
+
+  const completed = recent.filter((d) => d.status === 'done');
+  const failed = recent.filter((d) => d.status === 'failed');
+
+  const e2eLatencies = recent
+    .map((d) => Math.max(0, d.updatedAt.getTime() - d.createdAt.getTime()))
+    .sort((a, b) => a - b);
+
+  const execDurations = recent.map((d) => d.result?.durationMs ?? 0).filter((ms) => ms > 0);
+
+  const avgE2E =
+    e2eLatencies.length > 0
+      ? Math.round(e2eLatencies.reduce((s, v) => s + v, 0) / e2eLatencies.length)
+      : 0;
+  const p95E2E =
+    e2eLatencies.length > 0
+      ? e2eLatencies[Math.min(e2eLatencies.length - 1, Math.ceil(e2eLatencies.length * 0.95) - 1)]
+      : 0;
+  const avgExec =
+    execDurations.length > 0
+      ? Math.round(execDurations.reduce((s, v) => s + v, 0) / execDurations.length)
+      : 0;
+
+  const jobsPerMin = Math.round((recent.length / (windowMs / 60_000)) * 10) / 10;
+
+  return {
+    jobsPerMin,
+    avgEndToEndLatencyMs: avgE2E,
+    p95EndToEndLatencyMs: p95E2E,
+    avgExecutionMs: avgExec,
+    recentCompletedCount: completed.length,
+    recentFailedCount: failed.length,
   };
 }
 
@@ -121,6 +171,16 @@ export class MongoSubmissionStore implements SubmissionStore {
     );
     return updated ? toRecord(updated) : null;
   }
+
+  async getOpsWindowStats(windowMs = 60_000): Promise<OpsWindowStats> {
+    const cutoff = new Date(Date.now() - windowMs);
+    const docs = await this.collection
+      .find({ status: { $in: ['done', 'failed'] }, updatedAt: { $gte: cutoff } })
+      .sort({ updatedAt: -1 })
+      .limit(2000)
+      .toArray();
+    return computeOpsStats(docs, windowMs);
+  }
 }
 
 export class InMemorySubmissionStore implements SubmissionStore {
@@ -169,5 +229,9 @@ export class InMemorySubmissionStore implements SubmissionStore {
     doc.result = result;
     doc.updatedAt = new Date();
     return toRecord(doc);
+  }
+
+  async getOpsWindowStats(windowMs = 60_000): Promise<OpsWindowStats> {
+    return computeOpsStats(Array.from(this.submissions.values()), windowMs);
   }
 }

@@ -10,6 +10,7 @@ import {
   type CreateProblemInput,
   type CreateRoomRequest,
   type HealthCheckResponse,
+  type OpsMetrics,
   type RoomRole,
   type TestCase,
   type UpdateProblemInput,
@@ -249,6 +250,26 @@ export function createApiApp(deps: ApiAppDeps): express.Express {
       version: '0.1.0',
     };
     res.status(200).json(payload);
+  });
+
+  app.get('/ops/metrics', async (_req, res, next) => {
+    try {
+      const [queueMetrics, windowStats] = await Promise.all([
+        submissionQueue.getMetrics
+          ? submissionQueue.getMetrics()
+          : Promise.resolve({ queueDepth: 0, activeJobs: 0, activeWorkers: 0 }),
+        submissionStore.getOpsWindowStats(60_000),
+      ]);
+
+      const payload: OpsMetrics = {
+        timestamp: new Date().toISOString(),
+        ...queueMetrics,
+        ...windowStats,
+      };
+      res.status(200).json(payload);
+    } catch (err) {
+      next(err);
+    }
   });
 
   app.post('/rooms', async (req, res, next) => {

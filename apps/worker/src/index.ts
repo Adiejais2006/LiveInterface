@@ -108,8 +108,27 @@ worker.on('failed', (job, err) => {
   })();
 });
 
+const workerId = process.env.WORKER_ID ?? `worker-${process.pid}`;
+const heartbeatKey = `worker:hb:${workerId}`;
+
+async function refreshHeartbeat(): Promise<void> {
+  await statusPublisher.set(
+    heartbeatKey,
+    JSON.stringify({ workerId, concurrency, pid: process.pid }),
+    'EX',
+    15,
+  );
+}
+
+await refreshHeartbeat();
+const heartbeatTimer = setInterval(() => {
+  void refreshHeartbeat().catch((err) => {
+    console.warn(`[worker:${workerId}] heartbeat error:`, err);
+  });
+}, 5000);
+
 console.log(
-  `[worker] booted on queue "${SUBMISSIONS_QUEUE_NAME}" (concurrency=${concurrency}, lockDuration=${lockDuration}ms, redis=${redisUrl})`,
+  `[worker:${workerId}] booted on queue "${SUBMISSIONS_QUEUE_NAME}" (concurrency=${concurrency}, lockDuration=${lockDuration}ms, redis=${redisUrl})`,
 );
 
 let shuttingDown = false;
@@ -117,8 +136,10 @@ let shuttingDown = false;
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
-  console.log(`[worker] received ${signal}, draining active jobs`);
+  console.log(`[worker:${workerId}] received ${signal}, draining active jobs`);
+  clearInterval(heartbeatTimer);
   await worker.close();
+  await statusPublisher.del(heartbeatKey).catch(() => {});
   await statusPublisher.quit();
   await bullConnection.quit();
   await mongoClient.close();

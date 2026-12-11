@@ -121,3 +121,20 @@
 
 - **Choice**: Enqueue jobs with `attempts: 2`, configure explicit `lockDuration`, `stalledInterval`, and `maxStalledCount: 1` on the BullMQ `Worker`, and reconcile `worker.on('failed')` against MongoDB + Redis Pub/Sub if a job stalls past its retry limit.
 - **Why**: If a worker crashes mid-execution, BullMQ detects lock expiration and retries on a healthy worker; if retries are exhausted outside `processSubmissionJob`, the `failed` listener ensures the submission doesn't remain stuck in `running` in MongoDB or the UI.
+
+## Phase 5 — Load Testing, Scaling & Ops Observability
+
+### 23. Host-process worker scaling (`npm run workers -- <N>`)
+
+- **Choice**: Scale workers via `scripts/start-workers.mjs <N>` spawning `N` independent Node.js worker processes on the host (each with its own `WORKER_ID`, configurable `WORKER_CONCURRENCY`, and Redis heartbeat `worker:hb:<id>`), rather than Docker-in-Docker worker scaling.
+- **Why**: On Windows and local dev hosts, host worker processes invoke `docker` directly without sharing `/var/run/docker.sock` inside nested containers, and scale cleanly across CPU cores.
+
+### 24. Test-only rate-limit bypass guarded by `NODE_ENV !== 'production'`
+
+- **Choice**: Add `BYPASS_RATE_LIMIT_FOR_LOAD_TEST` (default `false`) to swap `RedisRoomRateLimiter` for `NoopRateLimiter` only when set to `'true'` and `NODE_ENV !== 'production'`.
+- **Why**: Allows firing 1,000 submissions into a single room during `npm run load-test` / `npm run benchmark` without weakening production abuse protection.
+
+### 25. Ops metrics (`GET /ops/metrics` + `/ops` page) and automated no-exec proof
+
+- **Choice**: Expose `GET /ops/metrics` aggregating BullMQ queue depth, Redis worker heartbeats, and 60s MongoDB completion/latency stats for the `/ops` React dashboard. Pair this with `scripts/test-no-code-on-api.mjs` auditing `apps/api` and `apps/collab` for zero `child_process`/`docker`/`vm` usage.
+- **Why**: Gives live visibility during burst tests and provides a repeatable automated proof for Hard Rule 1 (`0` untrusted code execution on API/collab).

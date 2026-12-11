@@ -81,6 +81,12 @@ infra/       # Container/sandbox definitions (future phases)
 - **Phase 2B sandbox runner test** (Docker security flags, timeout kill/rm cleanup, output truncation): `npm run test:phase2b`
 - **Phase 3 integration test** (5-problem seed + Python/JS ref solutions, interviewer-only CRUD, candidate result masking, early syntax stop, room history): `npm run test:phase3`
 - **Phase 4 sandbox attack & reliability suite** (requires Docker + Redis + built runner images): `npm run test:attacks`
+- **No-code-on-API proof & `/ops/metrics` check**: `npm run test:no-exec`
+- **Scale N worker processes**: `npm run workers -- 4` (concurrency controlled by `WORKER_CONCURRENCY`)
+- **1,000-submission burst + collab-under-load test** (start `api` with `BYPASS_RATE_LIMIT_FOR_LOAD_TEST=true`):
+  - Single run against already-running workers: `npm run load-test`
+  - Automated multi-worker suite (1, 2, 4, 8 workers; writes `docs/benchmarks.md`): `npm run benchmark`
+- **Ops Dashboard**: open `http://localhost:5173/ops`
 - **Build, lint, format, typecheck**:
 
   ```bash

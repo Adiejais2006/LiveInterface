@@ -98,6 +98,9 @@ export function LandingPage() {
               {probe.name}: {probe.label}
             </span>
           ))}
+          <Link className="btn-link btn-secondary" to="/ops">
+            Ops Dashboard
+          </Link>
         </div>
       </header>
 

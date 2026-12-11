@@ -46,6 +46,7 @@ export {
 } from './submissions.js';
 export type {
   CreateSubmissionRequest,
+  OpsMetrics,
   SubmissionJobPayload,
   SubmissionRecord,
   SubmissionResult,

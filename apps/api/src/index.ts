@@ -8,7 +8,12 @@ import { MongoRoomStore } from '@interviewr/shared/room-store';
 import { SEED_PROBLEM_INPUTS } from '@interviewr/shared/seed-problems';
 import { MongoSubmissionStore } from '@interviewr/shared/submission-store';
 import { createApiServer } from './server.js';
-import { BullMqSubmissionQueue, RedisRoomRateLimiter, RedisStatusBus } from './submission-infra.js';
+import {
+  BullMqSubmissionQueue,
+  NoopRateLimiter,
+  RedisRoomRateLimiter,
+  RedisStatusBus,
+} from './submission-infra.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
@@ -32,7 +37,16 @@ if (seededCount > 0) {
 const redisConnection = new Redis(redisUrl, { maxRetriesPerRequest: null });
 const statusBus = new RedisStatusBus(redisUrl);
 const submissionQueue = new BullMqSubmissionQueue(redisConnection);
-const rateLimiter = new RedisRoomRateLimiter(redisConnection);
+const bypassRateLimit =
+  process.env.BYPASS_RATE_LIMIT_FOR_LOAD_TEST === 'true' && process.env.NODE_ENV !== 'production';
+if (bypassRateLimit) {
+  console.warn(
+    '[api] WARNING: per-room submission rate limit bypassed (BYPASS_RATE_LIMIT_FOR_LOAD_TEST=true)',
+  );
+}
+const rateLimiter = bypassRateLimit
+  ? new NoopRateLimiter()
+  : new RedisRoomRateLimiter(redisConnection);
 
 const apiServer = createApiServer({
   roomStore: new MongoRoomStore(db),

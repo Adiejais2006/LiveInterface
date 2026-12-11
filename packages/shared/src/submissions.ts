@@ -73,6 +73,19 @@ export interface SubmissionStatusEvent {
   updatedAt: string;
 }
 
+export interface OpsMetrics {
+  timestamp: string;
+  queueDepth: number;
+  activeJobs: number;
+  activeWorkers: number;
+  jobsPerMin: number;
+  avgEndToEndLatencyMs: number;
+  p95EndToEndLatencyMs: number;
+  avgExecutionMs: number;
+  recentCompletedCount: number;
+  recentFailedCount: number;
+}
+
 export function maskSubmissionResultForRole(
   result: SubmissionResult | null,
   role: RoomRole,
