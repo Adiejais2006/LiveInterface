@@ -1,30 +1,70 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Worker } from 'bullmq';
 import dotenv from 'dotenv';
-import type { ServiceName } from '@interviewr/shared';
+import { Redis } from 'ioredis';
+import { MongoClient } from 'mongodb';
+import {
+  SUBMISSIONS_QUEUE_NAME,
+  SUBMISSION_STATUS_CHANNEL,
+  type SubmissionJobPayload,
+} from '@interviewr/shared';
+import { MongoSubmissionStore } from '@interviewr/shared/submission-store';
+import { processSubmissionJob } from './processor.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
 
-const serviceName: ServiceName = 'worker';
-const concurrency = Number(process.env.WORKER_CONCURRENCY ?? 2);
+const concurrency = Math.max(1, Number(process.env.WORKER_CONCURRENCY ?? 2));
+const mongoUri = process.env.MONGO_URI ?? 'mongodb://localhost:27017/interviewr';
 const redisUrl = process.env.REDIS_URL ?? 'redis://localhost:6379';
 
-// Phase 0 scaffold: keeps the worker process alive under `npm run dev`.
-// BullMQ job consumption and isolated Docker execution will be wired in later phases.
-console.log(
-  `[${serviceName}] booted (concurrency=${concurrency}, redis=${redisUrl}) — waiting for jobs`,
+const mongoClient = new MongoClient(mongoUri);
+await mongoClient.connect();
+console.log('[worker] connected to MongoDB');
+
+const bullConnection = new Redis(redisUrl, { maxRetriesPerRequest: null });
+const statusPublisher = new Redis(redisUrl);
+const submissionStore = new MongoSubmissionStore(mongoClient.db());
+
+const worker = new Worker<SubmissionJobPayload>(
+  SUBMISSIONS_QUEUE_NAME,
+  async (job) => {
+    console.log(`[worker] processing submission ${job.data.submissionId} (${job.data.language})`);
+    await processSubmissionJob(job.data, {
+      submissionStore,
+      publishStatus: async (event) => {
+        await statusPublisher.publish(SUBMISSION_STATUS_CHANNEL, JSON.stringify(event));
+      },
+    });
+    console.log(`[worker] completed submission ${job.data.submissionId}`);
+  },
+  {
+    connection: bullConnection,
+    concurrency,
+  },
 );
 
-const heartbeat = setInterval(() => {
-  console.log(`[${serviceName}] alive (uptime=${Math.floor(process.uptime())}s)`);
-}, 60_000);
+worker.on('failed', (job, err) => {
+  console.error(`[worker] job ${job?.id ?? 'unknown'} failed:`, err);
+});
 
-function shutdown(signal: string): void {
-  console.log(`[${serviceName}] received ${signal}, shutting down`);
-  clearInterval(heartbeat);
+console.log(
+  `[worker] booted on queue "${SUBMISSIONS_QUEUE_NAME}" (concurrency=${concurrency}, redis=${redisUrl})`,
+);
+
+let shuttingDown = false;
+
+async function shutdown(signal: string): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[worker] received ${signal}, draining active jobs`);
+  await worker.close();
+  await statusPublisher.quit();
+  await bullConnection.quit();
+  await mongoClient.close();
   process.exit(0);
 }
 
-process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => void shutdown('SIGINT'));
+process.on('SIGTERM', () => void shutdown('SIGTERM'));

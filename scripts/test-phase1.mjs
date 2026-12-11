@@ -2,12 +2,22 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import WebSocket from 'ws';
 import { InMemoryRoomStore } from '../packages/shared/dist/room-store.js';
+import { InMemorySubmissionStore } from '../packages/shared/dist/submission-store.js';
 import { createApiApp } from '../apps/api/dist/app.js';
+import { InMemoryRoomRateLimiter, InMemoryStatusBus } from '../apps/api/dist/submission-infra.js';
 import { createCollabServer } from '../apps/collab/dist/server.js';
 import { measureCollabLatency } from './measure-collab-latency.mjs';
 
 const store = new InMemoryRoomStore();
-const apiApp = createApiApp(store, '*');
+const statusBus = new InMemoryStatusBus();
+const apiApp = createApiApp({
+  roomStore: store,
+  submissionStore: new InMemorySubmissionStore(),
+  submissionQueue: { async enqueue() {}, async close() {} },
+  rateLimiter: new InMemoryRoomRateLimiter(),
+  statusPublisher: statusBus,
+  corsOrigin: '*',
+});
 const apiServer = http.createServer(apiApp);
 await new Promise((resolve) => apiServer.listen(0, '127.0.0.1', resolve));
 const apiPort = apiServer.address().port;

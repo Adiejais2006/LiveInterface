@@ -4,8 +4,16 @@ import * as monaco from 'monaco-editor';
 import { MonacoBinding } from 'y-monaco';
 import { WebsocketProvider } from 'y-websocket';
 import * as Y from 'yjs';
-import { isRoomLanguage, type RoomLanguage, type ValidateRoomResponse } from '@interviewr/shared';
-import { API_URL, COLLAB_WS_URL } from '../config';
+import {
+  isRoomLanguage,
+  type RoomLanguage,
+  type SubmissionResult,
+  type SubmissionStatus,
+  type SubmissionStatusEvent,
+  type SubmissionView,
+  type ValidateRoomResponse,
+} from '@interviewr/shared';
+import { API_URL, API_WS_URL, COLLAB_WS_URL } from '../config';
 import { ensureMonacoWorkers } from '../monaco-setup';
 
 interface AwarenessUser {
@@ -19,8 +27,29 @@ interface PeerBadge {
   color: string;
 }
 
+interface ActiveSubmission {
+  submissionId: string;
+  status: SubmissionStatus;
+  result: SubmissionResult | null;
+}
+
+const STATUS_RANK: Record<SubmissionStatus, number> = {
+  queued: 1,
+  running: 2,
+  done: 3,
+  failed: 3,
+};
+
 function escapeCssContent(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+function statusBadgeClass(status: SubmissionStatus | 'idle'): string {
+  if (status === 'done') return 'badge-ok';
+  if (status === 'failed') return 'badge-err';
+  if (status === 'running') return 'badge-info';
+  if (status === 'queued') return 'badge-warn';
+  return 'badge-idle';
 }
 
 export function RoomPage() {
@@ -38,7 +67,12 @@ export function RoomPage() {
   >('connecting');
   const [peers, setPeers] = useState<PeerBadge[]>([]);
 
+  const [submitting, setSubmitting] = useState(false);
+  const [runError, setRunError] = useState<string | null>(null);
+  const [activeSubmission, setActiveSubmission] = useState<ActiveSubmission | null>(null);
+
   const editorContainerRef = useRef<HTMLDivElement | null>(null);
+  const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const metaMapRef = useRef<Y.Map<string> | null>(null);
 
   useEffect(() => {
@@ -113,6 +147,7 @@ export function RoomPage() {
       tabSize: 2,
       scrollBeyondLastLine: false,
     });
+    editorRef.current = editor;
 
     const binding = new MonacoBinding(yText, model, new Set([editor]), provider.awareness);
 
@@ -178,6 +213,7 @@ export function RoomPage() {
       provider.off('sync', handleSync);
       provider.off('status', handleStatus);
       metaMapRef.current = null;
+      editorRef.current = null;
       binding.destroy();
       provider.destroy();
       editor.dispose();
@@ -187,9 +223,105 @@ export function RoomPage() {
     };
   }, [room, token]);
 
+  // Separate WebSocket for submission status updates so collab stays isolated from execution.
+  useEffect(() => {
+    if (!room) return;
+
+    let closed = false;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let ws: WebSocket | null = null;
+
+    function connect() {
+      if (closed || !room) return;
+      ws = new WebSocket(
+        `${API_WS_URL}/ws/submissions?roomId=${encodeURIComponent(room.roomId)}&token=${encodeURIComponent(token)}`,
+      );
+
+      ws.onmessage = (msgEvent) => {
+        try {
+          const event = JSON.parse(String(msgEvent.data)) as SubmissionStatusEvent;
+          if (event.type !== 'submission.status') return;
+
+          setActiveSubmission((prev) => {
+            if (!prev || prev.submissionId !== event.submissionId) {
+              return {
+                submissionId: event.submissionId,
+                status: event.status,
+                result: event.result,
+              };
+            }
+            if (STATUS_RANK[event.status] < STATUS_RANK[prev.status]) {
+              return prev;
+            }
+            return {
+              submissionId: event.submissionId,
+              status: event.status,
+              result: event.result,
+            };
+          });
+        } catch {
+          // Ignore malformed payloads
+        }
+      };
+
+      ws.onclose = () => {
+        if (!closed) {
+          reconnectTimer = setTimeout(connect, 1500);
+        }
+      };
+    }
+
+    connect();
+
+    return () => {
+      closed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      ws?.close();
+    };
+  }, [room, token]);
+
   function handleLanguageChange(nextLanguage: RoomLanguage) {
     setLanguage(nextLanguage);
     metaMapRef.current?.set('language', nextLanguage);
+  }
+
+  async function handleRun() {
+    if (!room) return;
+    setSubmitting(true);
+    setRunError(null);
+
+    try {
+      const code = editorRef.current?.getValue() ?? '';
+      const res = await fetch(
+        `${API_URL}/rooms/${encodeURIComponent(room.roomId)}/submissions?token=${encodeURIComponent(token)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ language, code }),
+        },
+      );
+
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error ?? `Submission failed (HTTP ${res.status})`);
+      }
+
+      const submission = (await res.json()) as SubmissionView;
+      setActiveSubmission((prev) => {
+        if (prev && prev.submissionId === submission.submissionId) {
+          return prev;
+        }
+        return {
+          submissionId: submission.submissionId,
+          status: submission.status,
+          result: submission.result,
+        };
+      });
+    } catch (err) {
+      setRunError(err instanceof Error ? err.message : 'Unable to submit code');
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   if (validating) {
@@ -217,6 +349,8 @@ export function RoomPage() {
     );
   }
 
+  const displayStatus = activeSubmission?.status ?? 'idle';
+
   return (
     <div className="room-layout">
       <header className="room-toolbar">
@@ -235,6 +369,15 @@ export function RoomPage() {
         </div>
 
         <div className="toolbar-group">
+          <button
+            type="button"
+            className="btn-run"
+            onClick={() => void handleRun()}
+            disabled={submitting}
+          >
+            {submitting ? 'Submitting...' : 'Run'}
+          </button>
+
           <label className="inline-field">
             <span>Language</span>
             <select
@@ -263,6 +406,44 @@ export function RoomPage() {
       </header>
 
       <div ref={editorContainerRef} className="editor-host" />
+
+      <section className="output-panel" aria-label="Execution output">
+        <div className="output-header">
+          <div className="toolbar-group">
+            <strong>Output</strong>
+            <span className={`badge ${statusBadgeClass(displayStatus)}`}>
+              {displayStatus.toUpperCase()}
+            </span>
+            {activeSubmission && (
+              <span className="muted">ID: {activeSubmission.submissionId.slice(0, 8)}</span>
+            )}
+          </div>
+          {activeSubmission?.result && (
+            <span className="muted">
+              exit={activeSubmission.result.exitCode} · {activeSubmission.result.durationMs}ms
+            </span>
+          )}
+        </div>
+
+        <div className="output-body">
+          {runError && <p className="error-text">{runError}</p>}
+          {!runError && !activeSubmission && (
+            <p className="muted">Click Run to queue a submission.</p>
+          )}
+          {!runError && activeSubmission?.status === 'queued' && (
+            <p className="muted">Submission queued — waiting for worker...</p>
+          )}
+          {!runError && activeSubmission?.status === 'running' && (
+            <p className="muted">Worker running submission...</p>
+          )}
+          {!runError && activeSubmission?.result && (
+            <pre className="output-pre">
+              {activeSubmission.result.stdout}
+              {activeSubmission.result.stderr ? `\n${activeSubmission.result.stderr}` : ''}
+            </pre>
+          )}
+        </div>
+      </section>
     </div>
   );
 }

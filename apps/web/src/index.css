@@ -297,6 +297,55 @@ button:disabled {
   width: 100%;
 }
 
+.btn-run {
+  background: #10b981;
+  color: #052e16;
+  font-weight: 700;
+  padding: 0.35rem 0.9rem;
+}
+
+.badge-info {
+  background: #0c4a6e;
+  color: #7dd3fc;
+}
+
+.badge-idle {
+  background: #334155;
+  color: #cbd5e1;
+}
+
+.output-panel {
+  height: 185px;
+  background: #0b1120;
+  border-top: 1px solid #334155;
+  display: flex;
+  flex-direction: column;
+}
+
+.output-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.45rem 1rem;
+  background: #1e293b;
+  border-bottom: 1px solid #334155;
+  font-size: 0.85rem;
+}
+
+.output-body {
+  flex: 1;
+  overflow: auto;
+  padding: 0.75rem 1rem;
+}
+
+.output-pre {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.84rem;
+  color: #e2e8f0;
+  white-space: pre-wrap;
+}
+
 /* Yjs remote cursor and selection overlays rendered by y-monaco */
 .yRemoteSelection {
   background-color: rgba(56, 189, 248, 0.22);

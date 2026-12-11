@@ -70,6 +70,7 @@ infra/       # Container/sandbox definitions (future phases)
 - **Collab health check**: `curl http://localhost:4001/health`
 - **Collab edit round-trip latency** (requires running `api` + `collab` + MongoDB): `npm run measure:latency`
 - **Phase 1 integration test** (in-memory store + real Express & `y-websocket` servers): `npm run test:phase1`
+- **Phase 2A integration test** (submission validation, rate limit, `/ws/submissions`, `queued -> running -> done`): `npm run test:phase2a`
 - **Build, lint, format, typecheck**:
 
   ```bash

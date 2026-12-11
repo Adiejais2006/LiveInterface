@@ -17,6 +17,10 @@
     "./room-store": {
       "types": "./dist/room-store.d.ts",
       "default": "./dist/room-store.js"
+    },
+    "./submission-store": {
+      "types": "./dist/submission-store.d.ts",
+      "default": "./dist/submission-store.js"
     }
   },
   "scripts": {

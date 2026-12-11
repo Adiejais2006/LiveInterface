@@ -53,3 +53,20 @@
 
 - **Choice**: Bind `monaco-editor` directly in `RoomPage` using `y-monaco`'s `MonacoBinding` (`Y.Text('monaco')`), `WebsocketProvider`, and `Y.Map('meta')` for the active language (`python` / `javascript`), plus per-peer CSS rules for remote cursors and role labels.
 - **Why**: Avoids React wrapper version conflicts, configures Monaco web workers cleanly through Vite `?worker` imports, and keeps both code and language selection synchronized in real time across browsers.
+
+## Phase 2A — Queued Submission Pipeline (No Execution Yet)
+
+### 11. Dedicated `/ws/submissions` WebSocket + Redis Pub/Sub separate from `collab`
+
+- **Choice**: `apps/api` hosts an authenticated WebSocket endpoint at `/ws/submissions?roomId=...&token=...` backed by Redis Pub/Sub (`submission-status`). Both `apps/api` (`queued`) and `apps/worker` (`running`, `done`) publish `SubmissionStatusEvent` messages to Redis, and `apps/api` fans them out to sockets connected for that `roomId`.
+- **Why**: Keeps `apps/collab` 100% isolated from the submission and execution path (Hard Rule 2). Even under heavy submission traffic, Yjs editor sync remains unaffected while clients receive live submission status updates.
+
+### 12. Per-room Redis rate limiter (`10` submissions / 60s) and `64 KB` payload cap
+
+- **Choice**: Validate `language` (`python` | `javascript`), `typeof code === 'string'`, max UTF-8 byte length (`64 KB`), and a per-room Redis counter (`ratelimit:submissions:<roomId>`, 10 requests per 60s) before inserting into MongoDB and enqueueing on BullMQ's `submissions` queue.
+- **Why**: Protects Redis/BullMQ and downstream workers from accidental loops or abuse while returning clear `400` / `429` errors to the UI.
+
+### 13. Dependency-injected queue, rate limiter, store, and status bus interfaces
+
+- **Choice**: Put `SubmissionQueue`, `RoomRateLimiter`, `StatusPublisher`/`StatusSubscriber`, and `SubmissionStore` behind small interfaces with MongoDB/Redis/BullMQ adapters for runtime and in-memory adapters for automated tests.
+- **Why**: Keeps `npm run dev` wired to real MongoDB + Redis + BullMQ while allowing `npm run test:phase2a` to verify HTTP auth, validation, rate limiting, and live WebSocket `queued -> running -> done` transitions quickly and deterministically.

@@ -11,4 +11,5 @@ export function toWebSocketUrl(httpUrl: string): string {
   return httpUrl;
 }
 
+export const API_WS_URL = toWebSocketUrl(API_URL);
 export const COLLAB_WS_URL = toWebSocketUrl(COLLAB_URL);

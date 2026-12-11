@@ -21,3 +21,19 @@ export type {
   RoomRole,
   ValidateRoomResponse,
 } from './rooms.js';
+export {
+  MAX_CODE_BYTES,
+  ROOM_RATE_LIMIT_MAX,
+  ROOM_RATE_LIMIT_WINDOW_MS,
+  SUBMISSIONS_QUEUE_NAME,
+  SUBMISSION_STATUS_CHANNEL,
+} from './submissions.js';
+export type {
+  CreateSubmissionRequest,
+  SubmissionJobPayload,
+  SubmissionRecord,
+  SubmissionResult,
+  SubmissionStatus,
+  SubmissionStatusEvent,
+  SubmissionView,
+} from './submissions.js';

@@ -15,7 +15,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "measure:latency": "node scripts/measure-collab-latency.mjs",
-    "test:phase1": "npm run build && node scripts/test-phase1.mjs"
+    "test:phase1": "npm run build && node scripts/test-phase1.mjs",
+    "test:phase2a": "npm run build && node scripts/test-phase2a.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.21.0",
