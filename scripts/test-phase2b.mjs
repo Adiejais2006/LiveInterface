@@ -6,11 +6,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import {
+  RUNNER_LABEL,
   buildContainerName,
   buildDockerRunArgs,
   buildNodeBootstrap,
   buildPythonBootstrap,
   buildStdinFrame,
+  cleanupOrphanContainers,
   runInDockerSandbox,
 } from '../apps/worker/dist/docker-runner.js';
 
@@ -54,6 +56,7 @@ for (const required of [
   '--user 10001:10001',
   '--cap-drop ALL',
   '--security-opt no-new-privileges',
+  `--label ${RUNNER_LABEL}`,
   'interviewr-runner-python:latest',
 ]) {
   assert.ok(joined.includes(required), `Missing expected Docker flag: ${required}`);
@@ -185,6 +188,30 @@ try {
   assert.equal(fs.readFileSync(mainPyPath, 'utf8'), pyEchoCode);
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+
+// 5. Verify startup orphan container cleanup helper
+{
+  const controlCalls = [];
+  const removed = await cleanupOrphanContainers({
+    execDockerOutput: async (args) => {
+      assert.deepEqual(args, ['ps', '-aq', '--filter', `label=${RUNNER_LABEL}`]);
+      return 'abc123\ndef456\n';
+    },
+    execDockerControl: async (args) => {
+      controlCalls.push(args);
+    },
+  });
+  assert.deepEqual(removed, ['abc123', 'def456']);
+  assert.deepEqual(controlCalls, [['rm', '-f', 'abc123', 'def456']]);
+
+  const none = await cleanupOrphanContainers({
+    execDockerOutput: async () => '',
+    execDockerControl: async () => {
+      throw new Error('Should not call docker rm when no orphans exist');
+    },
+  });
+  assert.deepEqual(none, []);
 }
 
 console.log('Phase 2B sandbox runner tests passed');
