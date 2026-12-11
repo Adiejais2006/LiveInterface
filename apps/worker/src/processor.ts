@@ -4,22 +4,26 @@ import type {
   SubmissionStatusEvent,
 } from '@interviewr/shared';
 import type { SubmissionStore } from '@interviewr/shared/submission-store';
+import { runInDockerSandbox } from './docker-runner.js';
 
 export interface SubmissionProcessorDeps {
   submissionStore: SubmissionStore;
   publishStatus: (event: SubmissionStatusEvent) => Promise<void>;
-  simulatedDelayMs?: number;
+  executeCode?: (payload: SubmissionJobPayload) => Promise<SubmissionResult>;
 }
 
-/**
- * Phase 2A placeholder processor: simulates execution latency without running
- * any candidate code. Isolated Docker execution is added in the next phase.
- */
 export async function processSubmissionJob(
   payload: SubmissionJobPayload,
   deps: SubmissionProcessorDeps,
 ): Promise<void> {
-  const delayMs = deps.simulatedDelayMs ?? 1000;
+  const executeCode =
+    deps.executeCode ??
+    ((job) =>
+      runInDockerSandbox({
+        submissionId: job.submissionId,
+        language: job.language,
+        code: job.code,
+      }));
 
   const runningRecord = await deps.submissionStore.updateSubmissionStatus(
     payload.submissionId,
@@ -36,27 +40,47 @@ export async function processSubmissionJob(
     updatedAt: runningRecord?.updatedAt ?? new Date().toISOString(),
   });
 
-  await new Promise((resolve) => setTimeout(resolve, delayMs));
+  try {
+    const result = await executeCode(payload);
+    const doneRecord = await deps.submissionStore.updateSubmissionStatus(
+      payload.submissionId,
+      'done',
+      result,
+    );
 
-  const result: SubmissionResult = {
-    stdout: `[placeholder] Simulated ${payload.language} run for submission ${payload.submissionId} (no candidate code executed in Phase 2A).`,
-    stderr: '',
-    exitCode: 0,
-    durationMs: delayMs,
-  };
+    await deps.publishStatus({
+      type: 'submission.status',
+      submissionId: payload.submissionId,
+      roomId: payload.roomId,
+      status: 'done',
+      result,
+      updatedAt: doneRecord?.updatedAt ?? new Date().toISOString(),
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Sandbox execution error';
+    const failureResult: SubmissionResult = {
+      stdout: '',
+      stderr: `Worker sandbox error: ${message}`,
+      exitCode: null,
+      durationMs: 0,
+      timedOut: false,
+    };
 
-  const doneRecord = await deps.submissionStore.updateSubmissionStatus(
-    payload.submissionId,
-    'done',
-    result,
-  );
+    const failedRecord = await deps.submissionStore.updateSubmissionStatus(
+      payload.submissionId,
+      'failed',
+      failureResult,
+    );
 
-  await deps.publishStatus({
-    type: 'submission.status',
-    submissionId: payload.submissionId,
-    roomId: payload.roomId,
-    status: 'done',
-    result,
-    updatedAt: doneRecord?.updatedAt ?? new Date().toISOString(),
-  });
+    await deps.publishStatus({
+      type: 'submission.status',
+      submissionId: payload.submissionId,
+      roomId: payload.roomId,
+      status: 'failed',
+      result: failureResult,
+      updatedAt: failedRecord?.updatedAt ?? new Date().toISOString(),
+    });
+
+    throw err;
+  }
 }

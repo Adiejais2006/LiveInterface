@@ -419,9 +419,15 @@ export function RoomPage() {
             )}
           </div>
           {activeSubmission?.result && (
-            <span className="muted">
-              exit={activeSubmission.result.exitCode} · {activeSubmission.result.durationMs}ms
-            </span>
+            <div className="toolbar-group">
+              {activeSubmission.result.timedOut && (
+                <span className="badge badge-err">TIMED OUT</span>
+              )}
+              <span className="muted">
+                exit={activeSubmission.result.exitCode ?? 'killed'} ·{' '}
+                {activeSubmission.result.durationMs}ms
+              </span>
+            </div>
           )}
         </div>
 
@@ -434,13 +440,20 @@ export function RoomPage() {
             <p className="muted">Submission queued — waiting for worker...</p>
           )}
           {!runError && activeSubmission?.status === 'running' && (
-            <p className="muted">Worker running submission...</p>
+            <p className="muted">Worker running submission in sandbox...</p>
           )}
           {!runError && activeSubmission?.result && (
-            <pre className="output-pre">
-              {activeSubmission.result.stdout}
-              {activeSubmission.result.stderr ? `\n${activeSubmission.result.stderr}` : ''}
-            </pre>
+            <>
+              {activeSubmission.result.stdout && (
+                <pre className="output-pre">{activeSubmission.result.stdout}</pre>
+              )}
+              {activeSubmission.result.stderr && (
+                <pre className="output-pre output-stderr">{activeSubmission.result.stderr}</pre>
+              )}
+              {!activeSubmission.result.stdout && !activeSubmission.result.stderr && (
+                <p className="muted">(no output)</p>
+              )}
+            </>
           )}
         </div>
       </section>

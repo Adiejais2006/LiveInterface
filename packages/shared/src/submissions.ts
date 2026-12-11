@@ -11,8 +11,9 @@ export type SubmissionStatus = 'queued' | 'running' | 'done' | 'failed';
 export interface SubmissionResult {
   stdout: string;
   stderr: string;
-  exitCode: number;
+  exitCode: number | null;
   durationMs: number;
+  timedOut: boolean;
 }
 
 export interface SubmissionRecord {

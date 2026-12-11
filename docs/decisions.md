@@ -70,3 +70,20 @@
 
 - **Choice**: Put `SubmissionQueue`, `RoomRateLimiter`, `StatusPublisher`/`StatusSubscriber`, and `SubmissionStore` behind small interfaces with MongoDB/Redis/BullMQ adapters for runtime and in-memory adapters for automated tests.
 - **Why**: Keeps `npm run dev` wired to real MongoDB + Redis + BullMQ while allowing `npm run test:phase2a` to verify HTTP auth, validation, rate limiting, and live WebSocket `queued -> running -> done` transitions quickly and deterministically.
+
+## Phase 2B — Sandboxed Docker Execution
+
+### 14. Minimal Alpine runner images built locally with UID `10001`
+
+- **Choice**: Build `infra/runners/python.Dockerfile` (`python:3.12-alpine`) and `infra/runners/node.Dockerfile` (`node:22-alpine`) locally under user `runner` (`10001:10001`), passing candidate code over `stdin` (`cat > /tmp/main.{py,js} && exec ... </dev/null`).
+- **Why**: Avoids pulling untrusted third-party runner images, ensures non-root execution, keeps candidate code off host filesystems (zero bind mounts), and avoids CLI argument length limits (`ARG_MAX`) or shell-escaping bugs.
+
+### 15. Hardened ephemeral containers with explicit `finally` cleanup
+
+- **Choice**: Spawn one container per job with `--network none`, `--memory`/`--memory-swap` parity (0 swap), `--cpus`, `--pids-limit`, `--read-only`, `--tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m`, `--user 10001:10001`, `--cap-drop ALL`, and `--security-opt no-new-privileges`. On wall-clock timeout, run `docker kill <name>` and always run `docker rm -f <name>` in `finally`.
+- **Why**: Contains network exfiltration, OOM/swap thrashing, CPU starvation, fork bombs, rootfs writes, dropped ELF binaries in `/tmp`, and container breakouts while guaranteeing zero leaked containers even on timeout or worker errors. Candidate containers never see `/var/run/docker.sock`.
+
+### 16. Bounded stdout/stderr buffering in the worker
+
+- **Choice**: Cap captured `stdout` and `stderr` independently at `MAX_OUTPUT_BYTES` (default `64 KB`) inside `BoundedOutputBuffer`, appending a truncation marker once the cap is reached.
+- **Why**: Prevents noisy infinite loops (`while True: print(...)`) from exhausting worker Node.js heap memory before the wall-clock timeout fires.

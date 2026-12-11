@@ -346,6 +346,11 @@ button:disabled {
   white-space: pre-wrap;
 }
 
+.output-stderr {
+  color: #fca5a5;
+  margin-top: 0.5rem;
+}
+
 /* Yjs remote cursor and selection overlays rendered by y-monaco */
 .yRemoteSelection {
   background-color: rgba(56, 189, 248, 0.22);

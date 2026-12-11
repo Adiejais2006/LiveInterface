@@ -20,7 +20,16 @@ const submissionQueue = {
       void processSubmissionJob(payload, {
         submissionStore,
         publishStatus: (event) => statusBus.publish(event),
-        simulatedDelayMs: 120,
+        executeCode: async (job) => {
+          await new Promise((r) => setTimeout(r, 120));
+          return {
+            stdout: `[stub] ran ${job.language}`,
+            stderr: '',
+            exitCode: 0,
+            durationMs: 120,
+            timedOut: false,
+          };
+        },
       });
     });
   },
@@ -151,7 +160,8 @@ try {
     .map((e) => e.status);
   assert.deepEqual(statuses, ['queued', 'running', 'done']);
   assert.equal(doneEvent.result.exitCode, 0);
-  assert.match(doneEvent.result.stdout, /placeholder/i);
+  assert.equal(doneEvent.result.timedOut, false);
+  assert.match(doneEvent.result.stdout, /ran python/);
 
   // 5. GET /rooms/:id/submissions/:submissionId returns final state
   const getRes = await fetch(

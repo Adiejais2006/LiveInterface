@@ -51,13 +51,20 @@ infra/       # Container/sandbox definitions (future phases)
    npm install
    ```
 
-3. Start MongoDB and Redis:
+3. Build the minimal non-root runner images locally:
+
+   ```bash
+   docker build -f infra/runners/python.Dockerfile -t interviewr-runner-python:latest .
+   docker build -f infra/runners/node.Dockerfile -t interviewr-runner-node:latest .
+   ```
+
+4. Start MongoDB and Redis:
 
    ```bash
    docker compose up -d
    ```
 
-4. Boot all application services (`shared`, `api`, `collab`, `worker`, `web`):
+5. Boot all application services (`shared`, `api`, `collab`, `worker`, `web`):
 
    ```bash
    npm run dev
@@ -71,6 +78,7 @@ infra/       # Container/sandbox definitions (future phases)
 - **Collab edit round-trip latency** (requires running `api` + `collab` + MongoDB): `npm run measure:latency`
 - **Phase 1 integration test** (in-memory store + real Express & `y-websocket` servers): `npm run test:phase1`
 - **Phase 2A integration test** (submission validation, rate limit, `/ws/submissions`, `queued -> running -> done`): `npm run test:phase2a`
+- **Phase 2B sandbox runner test** (Docker security flags, timeout kill/rm cleanup, output truncation): `npm run test:phase2b`
 - **Build, lint, format, typecheck**:
 
   ```bash
