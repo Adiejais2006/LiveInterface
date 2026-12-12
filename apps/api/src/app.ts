@@ -2,9 +2,12 @@ import express from 'express';
 import cors from 'cors';
 import {
   MAX_CODE_BYTES,
+  MAX_EVIDENCE_LENGTH,
+  MAX_NOTE_LENGTH,
   ROOM_RATE_LIMIT_MAX,
   isProblemDifficulty,
   isRoomLanguage,
+  isRubricCategory,
   maskProblemForRole,
   maskSubmissionViewForRole,
   type CreateProblemInput,
@@ -12,9 +15,15 @@ import {
   type HealthCheckResponse,
   type OpsMetrics,
   type RoomRole,
+  type RoomSummary,
+  type RubricEntries,
   type TestCase,
   type UpdateProblemInput,
 } from '@interviewr/shared';
+import {
+  InMemoryInterviewerStore,
+  type InterviewerStore,
+} from '@interviewr/shared/interviewer-store';
 import type { ProblemStore } from '@interviewr/shared/problem-store';
 import type { RoomStore } from '@interviewr/shared/room-store';
 import { toSubmissionView, type SubmissionStore } from '@interviewr/shared/submission-store';
@@ -24,6 +33,7 @@ export interface ApiAppDeps {
   roomStore: RoomStore;
   problemStore: ProblemStore;
   submissionStore: SubmissionStore;
+  interviewerStore?: InterviewerStore;
   submissionQueue: SubmissionQueue;
   rateLimiter: RoomRateLimiter;
   statusPublisher: StatusPublisher;
@@ -198,6 +208,7 @@ export function createApiApp(deps: ApiAppDeps): express.Express {
     roomStore,
     problemStore,
     submissionStore,
+    interviewerStore = new InMemoryInterviewerStore(),
     submissionQueue,
     rateLimiter,
     statusPublisher,
@@ -550,6 +561,181 @@ export function createApiApp(deps: ApiAppDeps): express.Express {
       }
 
       res.status(200).json(maskSubmissionViewForRole(toSubmissionView(record), room.role));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Interviewer-only notes, rubric, finish, and summary endpoints.
+  // Candidate tokens always receive 403 Forbidden via authenticateRoom(..., 'interviewer').
+  app.get('/rooms/:id/notes', async (req, res, next) => {
+    try {
+      const room = await authenticateRoom(req, res, req.params.id, 'interviewer');
+      if (!room) return;
+
+      const notes = await interviewerStore.listNotes(room.roomId);
+      res.status(200).json({ notes });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/rooms/:id/notes', async (req, res, next) => {
+    try {
+      const room = await authenticateRoom(req, res, req.params.id, 'interviewer');
+      if (!room) return;
+
+      const body = (req.body ?? {}) as { text?: unknown; submissionId?: unknown };
+      if (typeof body.text !== 'string' || body.text.trim().length === 0) {
+        res.status(400).json({ error: 'Note text must be a non-empty string.' });
+        return;
+      }
+      if (body.text.length > MAX_NOTE_LENGTH) {
+        res.status(400).json({
+          error: `Note text exceeds maximum length of ${MAX_NOTE_LENGTH} characters.`,
+        });
+        return;
+      }
+
+      let submissionId: string | null = null;
+      if (
+        body.submissionId !== undefined &&
+        body.submissionId !== null &&
+        body.submissionId !== ''
+      ) {
+        if (typeof body.submissionId !== 'string') {
+          res.status(400).json({ error: 'submissionId must be a string.' });
+          return;
+        }
+        const linked = await submissionStore.getSubmission(room.roomId, body.submissionId);
+        if (!linked) {
+          res.status(404).json({ error: 'Linked submission not found in this room.' });
+          return;
+        }
+        submissionId = linked.submissionId;
+      }
+
+      const created = await interviewerStore.createNote({
+        roomId: room.roomId,
+        text: body.text.trim(),
+        submissionId,
+      });
+      res.status(201).json(created);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/rooms/:id/rubric', async (req, res, next) => {
+    try {
+      const room = await authenticateRoom(req, res, req.params.id, 'interviewer');
+      if (!room) return;
+
+      const rubric = await interviewerStore.getRubric(room.roomId);
+      res.status(200).json(rubric);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.put('/rooms/:id/rubric', async (req, res, next) => {
+    try {
+      const room = await authenticateRoom(req, res, req.params.id, 'interviewer');
+      if (!room) return;
+
+      const body = (req.body ?? {}) as { entries?: unknown };
+      if (!body.entries || typeof body.entries !== 'object' || Array.isArray(body.entries)) {
+        res.status(400).json({ error: 'entries must be an object keyed by rubric category.' });
+        return;
+      }
+
+      const validatedEntries: RubricEntries = {};
+      for (const [key, rawValue] of Object.entries(body.entries as Record<string, unknown>)) {
+        if (!isRubricCategory(key)) {
+          res.status(400).json({ error: `Unknown rubric category: "${key}".` });
+          return;
+        }
+        if (rawValue === undefined || rawValue === null) continue;
+        if (typeof rawValue !== 'object' || Array.isArray(rawValue)) {
+          res.status(400).json({ error: `Invalid rubric entry for "${key}".` });
+          return;
+        }
+        const entry = rawValue as { score?: unknown; evidence?: unknown };
+        if (
+          typeof entry.score !== 'number' ||
+          !Number.isInteger(entry.score) ||
+          entry.score < 1 ||
+          entry.score > 4
+        ) {
+          res.status(400).json({
+            error: `Rubric score for "${key}" must be an integer between 1 and 4.`,
+          });
+          return;
+        }
+        if (typeof entry.evidence !== 'string') {
+          res.status(400).json({ error: `Rubric evidence for "${key}" must be a string.` });
+          return;
+        }
+        if (entry.evidence.length > MAX_EVIDENCE_LENGTH) {
+          res.status(400).json({
+            error: `Rubric evidence for "${key}" exceeds ${MAX_EVIDENCE_LENGTH} characters.`,
+          });
+          return;
+        }
+
+        validatedEntries[key] = {
+          score: entry.score,
+          evidence: entry.evidence,
+        };
+      }
+
+      const saved = await interviewerStore.saveRubric(room.roomId, validatedEntries);
+      if (saved.status === 'locked') {
+        res.status(409).json({ error: 'Interview is finished; rubric cannot be edited.' });
+        return;
+      }
+
+      res.status(200).json(saved.rubric);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/rooms/:id/finish', async (req, res, next) => {
+    try {
+      const room = await authenticateRoom(req, res, req.params.id, 'interviewer');
+      if (!room) return;
+
+      const rubric = await interviewerStore.finishInterview(room.roomId);
+      res.status(200).json(rubric);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/rooms/:id/summary', async (req, res, next) => {
+    try {
+      const room = await authenticateRoom(req, res, req.params.id, 'interviewer');
+      if (!room) return;
+
+      const [problem, rubric, notes, submissionRecords] = await Promise.all([
+        room.problemId ? problemStore.getProblem(room.problemId) : Promise.resolve(null),
+        interviewerStore.getRubric(room.roomId),
+        interviewerStore.listNotes(room.roomId),
+        submissionStore.listRoomSubmissions(room.roomId, 100),
+      ]);
+
+      const summary: RoomSummary = {
+        roomId: room.roomId,
+        language: room.language,
+        createdAt: room.createdAt,
+        problem,
+        rubric,
+        notes,
+        submissions: submissionRecords.map(toSubmissionView),
+      };
+
+      res.status(200).json(summary);
     } catch (err) {
       next(err);
     }

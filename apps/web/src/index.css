@@ -510,6 +510,94 @@ button:disabled {
   font-weight: 600;
 }
 
+.interviewer-pane {
+  width: 340px;
+  min-width: 280px;
+  max-width: 38vw;
+  background: #0f172a;
+  border-left: 1px solid #334155;
+  display: flex;
+  flex-direction: column;
+  padding: 0.9rem;
+  overflow-y: auto;
+  gap: 0.75rem;
+}
+
+.interviewer-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.interviewer-header h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.interviewer-controls {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.interviewer-body {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.btn-small-link {
+  padding: 0.3rem 0.65rem;
+  font-size: 0.78rem;
+}
+
+.btn-compact {
+  padding: 0.3rem 0.6rem;
+  font-size: 0.78rem;
+}
+
+textarea {
+  background: #1e293b;
+  color: #e2e8f0;
+  border: 1px solid #334155;
+  border-radius: 6px;
+  padding: 0.5rem 0.65rem;
+  font-family: inherit;
+  font-size: 0.85rem;
+  resize: vertical;
+  width: 100%;
+}
+
+.notes-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.55rem;
+}
+
+.note-card,
+.rubric-card {
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  padding: 0.65rem 0.75rem;
+}
+
+.note-text {
+  margin: 0;
+  font-size: 0.85rem;
+  color: #e2e8f0;
+  white-space: pre-wrap;
+}
+
+.success-text {
+  color: #86efac;
+  font-size: 0.82rem;
+  margin: 0;
+}
+
 .btn-run {
   background: #10b981;
   color: #052e16;

@@ -14,6 +14,7 @@ import {
   type SubmissionView,
   type ValidateRoomResponse,
 } from '@interviewr/shared';
+import { InterviewerToolsPanel } from '../components/InterviewerToolsPanel';
 import { ProblemStatement } from '../components/ProblemStatement';
 import { API_URL, API_WS_URL, COLLAB_WS_URL } from '../config';
 import { ensureMonacoWorkers } from '../monaco-setup';
@@ -807,6 +808,10 @@ export function RoomPage() {
             </div>
           </section>
         </div>
+
+        {room.role === 'interviewer' && (
+          <InterviewerToolsPanel roomId={room.roomId} token={token} submissions={history} />
+        )}
       </div>
     </div>
   );

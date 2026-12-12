@@ -138,3 +138,15 @@
 
 - **Choice**: Expose `GET /ops/metrics` aggregating BullMQ queue depth, Redis worker heartbeats, and 60s MongoDB completion/latency stats for the `/ops` React dashboard. Pair this with `scripts/test-no-code-on-api.mjs` auditing `apps/api` and `apps/collab` for zero `child_process`/`docker`/`vm` usage.
 - **Why**: Gives live visibility during burst tests and provides a repeatable automated proof for Hard Rule 1 (`0` untrusted code execution on API/collab).
+
+## Phase 6A — Interviewer Notes, Rubric & Summary
+
+### 26. Strictly HTTP-only, interviewer-enforced private routes
+
+- **Choice**: Store private notes (`notes`) and rubric evaluations (`rubrics`) in MongoDB via `MongoInterviewerStore`, exposed exclusively over `apps/api` routes guarded by `authenticateRoom(..., 'interviewer')` (`403` for candidate tokens). `apps/collab` is untouched so notes/rubrics never traverse the Yjs WebSocket.
+- **Why**: Prevents any candidate from reading or mutating private evaluation data via WebSocket traffic or REST calls, while keeping `collab` strictly scoped to code synchronization.
+
+### 27. Component-level isolation on `apps/web` + immutable rubric after finish
+
+- **Choice**: Mount `<InterviewerToolsPanel>` in `RoomPage` only when `room.role === 'interviewer'`, host the evaluation report at `/rooms/:roomId/summary`, and enforce an atomic `finished: { $ne: true }` lock on `PUT /rooms/:id/rubric` (`409 Conflict` after `POST /rooms/:id/finish`).
+- **Why**: Candidate browsers never render the private UI or issue requests to `/notes`, `/rubric`, or `/summary`, and finished interview scorecards cannot be silently altered afterward.

@@ -80,6 +80,7 @@ infra/       # Container/sandbox definitions (future phases)
 - **Phase 2A integration test** (submission validation, rate limit, `/ws/submissions`, `queued -> running -> done`): `npm run test:phase2a`
 - **Phase 2B sandbox runner test** (Docker security flags, timeout kill/rm cleanup, output truncation): `npm run test:phase2b`
 - **Phase 3 integration test** (5-problem seed + Python/JS ref solutions, interviewer-only CRUD, candidate result masking, early syntax stop, room history): `npm run test:phase3`
+- **Phase 6A integration test** (interviewer notes/rubric/finish/summary + 403 candidate enforcement): `npm run test:phase6a`
 - **Phase 4 sandbox attack & reliability suite** (requires Docker + Redis + built runner images): `npm run test:attacks`
 - **No-code-on-API proof & `/ops/metrics` check**: `npm run test:no-exec`
 - **Scale N worker processes**: `npm run workers -- 4` (concurrency controlled by `WORKER_CONCURRENCY`)

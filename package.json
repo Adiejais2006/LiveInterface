@@ -23,6 +23,7 @@
     "test:phase2a": "npm run build && node scripts/test-phase2a.mjs",
     "test:phase2b": "npm run build && node scripts/test-phase2b.mjs && npm run test:flags --workspace=@interviewr/worker",
     "test:phase3": "npm run build && node scripts/verify-seed-problems.mjs && node scripts/test-phase3.mjs",
+    "test:phase6a": "npm run build && node scripts/test-phase6a.mjs",
     "test:attacks": "npm run build --workspace=@interviewr/shared && npm run test:attacks --workspace=@interviewr/worker"
   },
   "devDependencies": {

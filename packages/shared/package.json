@@ -29,6 +29,10 @@
     "./seed-problems": {
       "types": "./dist/seed-problems.d.ts",
       "default": "./dist/seed-problems.js"
+    },
+    "./interviewer-store": {
+      "types": "./dist/interviewer-store.d.ts",
+      "default": "./dist/interviewer-store.js"
     }
   },
   "scripts": {

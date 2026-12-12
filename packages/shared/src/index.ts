@@ -56,3 +56,18 @@ export type {
   SubmissionView,
   TestCaseRunResult,
 } from './submissions.js';
+export {
+  MAX_EVIDENCE_LENGTH,
+  MAX_NOTE_LENGTH,
+  RUBRIC_CATEGORIES,
+  RUBRIC_CATEGORY_LABELS,
+  isRubricCategory,
+} from './interviewer.js';
+export type {
+  InterviewerNote,
+  RoomRubric,
+  RoomSummary,
+  RubricCategory,
+  RubricEntries,
+  RubricEntry,
+} from './interviewer.js';

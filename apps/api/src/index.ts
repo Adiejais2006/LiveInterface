@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { Redis } from 'ioredis';
 import { MongoClient } from 'mongodb';
+import { MongoInterviewerStore } from '@interviewr/shared/interviewer-store';
 import { MongoProblemStore } from '@interviewr/shared/problem-store';
 import { MongoRoomStore } from '@interviewr/shared/room-store';
 import { SEED_PROBLEM_INPUTS } from '@interviewr/shared/seed-problems';
@@ -52,6 +53,7 @@ const apiServer = createApiServer({
   roomStore: new MongoRoomStore(db),
   problemStore,
   submissionStore: new MongoSubmissionStore(db),
+  interviewerStore: new MongoInterviewerStore(db),
   submissionQueue,
   rateLimiter,
   statusPublisher: statusBus,
