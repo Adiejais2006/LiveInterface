@@ -83,6 +83,7 @@ export function SummaryPage() {
       : '—';
 
   const roomPath = `/rooms/${encodeURIComponent(summary.roomId)}?token=${encodeURIComponent(token)}`;
+  const replayPath = `/rooms/${encodeURIComponent(summary.roomId)}/replay?token=${encodeURIComponent(token)}`;
 
   return (
     <main className="container">
@@ -97,6 +98,9 @@ export function SummaryPage() {
           <span className={`badge ${summary.rubric.finished ? 'badge-ok' : 'badge-warn'}`}>
             {summary.rubric.finished ? 'Finished' : 'In Progress'}
           </span>
+          <Link className="btn-link btn-secondary" to={replayPath}>
+            Session Replay
+          </Link>
           <Link className="btn-link btn-secondary" to={roomPath}>
             Back to Room
           </Link>

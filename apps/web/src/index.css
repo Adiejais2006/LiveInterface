@@ -598,6 +598,55 @@ textarea {
   margin: 0;
 }
 
+.replay-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.65rem 1rem;
+  background: #111827;
+  border-bottom: 1px solid #334155;
+}
+
+.scrubber-wrap {
+  flex: 1;
+  min-width: 240px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.scrubber-input {
+  width: 100%;
+  padding: 0;
+  margin: 0;
+  accent-color: #3b82f6;
+}
+
+.marker-track {
+  position: relative;
+  height: 12px;
+}
+
+.timeline-marker {
+  position: absolute;
+  top: 0;
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border-radius: 50%;
+  transform: translateX(-50%);
+}
+
+.marker-ok {
+  background: #22c55e;
+}
+
+.marker-warn {
+  background: #f59e0b;
+}
+
 .btn-run {
   background: #10b981;
   color: #052e16;

@@ -5,6 +5,7 @@ import { Redis } from 'ioredis';
 import { MongoClient } from 'mongodb';
 import { MongoInterviewerStore } from '@interviewr/shared/interviewer-store';
 import { MongoProblemStore } from '@interviewr/shared/problem-store';
+import { MongoReplayStore } from '@interviewr/shared/replay-store';
 import { MongoRoomStore } from '@interviewr/shared/room-store';
 import { SEED_PROBLEM_INPUTS } from '@interviewr/shared/seed-problems';
 import { MongoSubmissionStore } from '@interviewr/shared/submission-store';
@@ -54,6 +55,7 @@ const apiServer = createApiServer({
   problemStore,
   submissionStore: new MongoSubmissionStore(db),
   interviewerStore: new MongoInterviewerStore(db),
+  replayStore: new MongoReplayStore(db),
   submissionQueue,
   rateLimiter,
   statusPublisher: statusBus,

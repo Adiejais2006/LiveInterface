@@ -33,6 +33,10 @@
     "./interviewer-store": {
       "types": "./dist/interviewer-store.d.ts",
       "default": "./dist/interviewer-store.js"
+    },
+    "./replay-store": {
+      "types": "./dist/replay-store.d.ts",
+      "default": "./dist/replay-store.js"
     }
   },
   "scripts": {
@@ -41,6 +45,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "mongodb": "^6.13.0"
+    "mongodb": "^6.13.0",
+    "yjs": "^13.6.20"
   }
 }

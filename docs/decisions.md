@@ -150,3 +150,15 @@
 
 - **Choice**: Mount `<InterviewerToolsPanel>` in `RoomPage` only when `room.role === 'interviewer'`, host the evaluation report at `/rooms/:roomId/summary`, and enforce an atomic `finished: { $ne: true }` lock on `PUT /rooms/:id/rubric` (`409 Conflict` after `POST /rooms/:id/finish`).
 - **Why**: Candidate browsers never render the private UI or issue requests to `/notes`, `/rubric`, or `/summary`, and finished interview scorecards cannot be silently altered afterward.
+
+## Phase 6B — Session Replay
+
+### 28. Asynchronous, coalesced Yjs update recording off the collab hot path
+
+- **Choice**: `apps/collab` broadcasts every Yjs update to peers synchronously first, then pushes `(timestamp, update)` into an in-memory `ReplayRecorder` queue. Every `500ms`, a background flush coalesces rapid updates within `100ms` windows via `Y.mergeUpdates` and writes base64 frames to MongoDB (`replay_events` / `replay_meta`) up to `MAX_REPLAY_BYTES_PER_ROOM` (`2 MB` default).
+- **Why**: Keeps live collab sync latency unaffected by MongoDB I/O, compacts burst typing by merging micro-updates, and bounds storage growth per room.
+
+### 29. Fresh `Y.Doc` reconstruction & interviewer-only `/rooms/:id/replay`
+
+- **Choice**: `GET /rooms/:id/replay` enforces `authenticateRoom(..., 'interviewer')` (`403` for candidates) and joins recorded Yjs update frames with submission timeline markers from `submissions`. The frontend `ReplayPage` calls `reconstructDocumentAt` (`@interviewr/shared`) to apply updates `<= t` into a fresh `Y.Doc` when scrubbing or playing at `1x`/`2x`/`4x`.
+- **Why**: Guarantees deterministic, bit-exact document state at any timestamp `t` without storing redundant full-text snapshots, while enforcing interviewer-only access in the API.

@@ -14,6 +14,9 @@ import {
   type CreateRoomRequest,
   type HealthCheckResponse,
   type OpsMetrics,
+  type ReplaySubmissionMarker,
+  type ReplayUpdateFrame,
+  type RoomReplay,
   type RoomRole,
   type RoomSummary,
   type RubricEntries,
@@ -25,6 +28,7 @@ import {
   type InterviewerStore,
 } from '@interviewr/shared/interviewer-store';
 import type { ProblemStore } from '@interviewr/shared/problem-store';
+import { InMemoryReplayStore, type ReplayStore } from '@interviewr/shared/replay-store';
 import type { RoomStore } from '@interviewr/shared/room-store';
 import { toSubmissionView, type SubmissionStore } from '@interviewr/shared/submission-store';
 import type { RoomRateLimiter, StatusPublisher, SubmissionQueue } from './submission-infra.js';
@@ -34,6 +38,7 @@ export interface ApiAppDeps {
   problemStore: ProblemStore;
   submissionStore: SubmissionStore;
   interviewerStore?: InterviewerStore;
+  replayStore?: ReplayStore;
   submissionQueue: SubmissionQueue;
   rateLimiter: RoomRateLimiter;
   statusPublisher: StatusPublisher;
@@ -209,6 +214,7 @@ export function createApiApp(deps: ApiAppDeps): express.Express {
     problemStore,
     submissionStore,
     interviewerStore = new InMemoryInterviewerStore(),
+    replayStore = new InMemoryReplayStore(),
     submissionQueue,
     rateLimiter,
     statusPublisher,
@@ -736,6 +742,64 @@ export function createApiApp(deps: ApiAppDeps): express.Express {
       };
 
       res.status(200).json(summary);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/rooms/:id/replay', async (req, res, next) => {
+    try {
+      const room = await authenticateRoom(req, res, req.params.id, 'interviewer');
+      if (!room) return;
+
+      const [replayData, submissionRecords] = await Promise.all([
+        replayStore.getRoomReplayData(room.roomId),
+        submissionStore.listRoomSubmissions(room.roomId, 500),
+      ]);
+
+      const allTimes = [
+        ...replayData.events.map((e) => Date.parse(e.timestamp)),
+        ...submissionRecords.map((s) => Date.parse(s.createdAt)),
+      ].filter((t) => Number.isFinite(t));
+
+      const startMs = allTimes.length > 0 ? Math.min(...allTimes) : Date.parse(room.createdAt);
+
+      const updates: ReplayUpdateFrame[] = replayData.events.map((ev) => ({
+        seq: ev.seq,
+        timestamp: ev.timestamp,
+        offsetMs: Math.max(0, Date.parse(ev.timestamp) - startMs),
+        updateBase64: ev.updateBase64,
+      }));
+
+      const submissions: ReplaySubmissionMarker[] = [...submissionRecords]
+        .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+        .map((sub) => ({
+          submissionId: sub.submissionId,
+          timestamp: sub.createdAt,
+          offsetMs: Math.max(0, Date.parse(sub.createdAt) - startMs),
+          language: sub.language,
+          status: sub.status,
+          verdict: sub.result?.verdict ?? null,
+          passedCount: sub.result?.passedCount ?? null,
+          totalCount: sub.result?.totalCount ?? null,
+          durationMs: sub.result?.durationMs ?? null,
+        }));
+
+      const maxUpdateOffset = updates[updates.length - 1]?.offsetMs ?? 0;
+      const maxSubOffset = submissions[submissions.length - 1]?.offsetMs ?? 0;
+      const durationMs = Math.max(maxUpdateOffset, maxSubOffset);
+
+      const payload: RoomReplay = {
+        roomId: room.roomId,
+        startedAt: new Date(startMs).toISOString(),
+        durationMs,
+        totalBytes: replayData.totalBytes,
+        capped: replayData.capped,
+        updates,
+        submissions,
+      };
+
+      res.status(200).json(payload);
     } catch (err) {
       next(err);
     }

@@ -172,6 +172,7 @@ export function InterviewerToolsPanel({ roomId, token, submissions }: Interviewe
 
   const isFinished = rubric?.finished ?? false;
   const summaryPath = `/rooms/${encodeURIComponent(roomId)}/summary?token=${encodeURIComponent(token)}`;
+  const replayPath = `/rooms/${encodeURIComponent(roomId)}/replay?token=${encodeURIComponent(token)}`;
 
   return (
     <aside className="interviewer-pane" aria-label="Interviewer tools">
@@ -180,9 +181,14 @@ export function InterviewerToolsPanel({ roomId, token, submissions }: Interviewe
           <h3>Interviewer Tools</h3>
           <span className="muted">Private — never sent to candidate</span>
         </div>
-        <Link className="btn-link btn-small-link" to={summaryPath}>
-          Summary
-        </Link>
+        <div className="toolbar-group">
+          <Link className="btn-link btn-small-link" to={replayPath}>
+            Replay
+          </Link>
+          <Link className="btn-link btn-small-link" to={summaryPath}>
+            Summary
+          </Link>
+        </div>
       </div>
 
       <div className="interviewer-controls">

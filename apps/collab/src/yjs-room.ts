@@ -19,11 +19,13 @@ export class YjsRoom {
   readonly awareness: awarenessProtocol.Awareness;
   private readonly connections = new Map<WebSocket, Set<number>>();
   private readonly onEmpty: () => void;
+  private readonly onDocUpdate?: (update: Uint8Array) => void;
 
-  constructor(onEmpty: () => void) {
+  constructor(onEmpty: () => void, onDocUpdate?: (update: Uint8Array) => void) {
     this.doc = new Y.Doc();
     this.awareness = new awarenessProtocol.Awareness(this.doc);
     this.onEmpty = onEmpty;
+    this.onDocUpdate = onDocUpdate;
 
     this.awareness.setLocalState(null);
 
@@ -38,6 +40,9 @@ export class YjsRoom {
           sendBinary(conn, message);
         }
       }
+
+      // Enqueue update for async replay recording without blocking peer broadcast.
+      this.onDocUpdate?.(update);
     });
 
     this.awareness.on(

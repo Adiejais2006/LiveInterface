@@ -71,3 +71,14 @@ export type {
   RubricEntries,
   RubricEntry,
 } from './interviewer.js';
+export {
+  MAX_REPLAY_BYTES_PER_ROOM,
+  decodeBase64ToUint8Array,
+  reconstructDocumentAt,
+} from './replay.js';
+export type {
+  ReconstructedDocumentState,
+  ReplaySubmissionMarker,
+  ReplayUpdateFrame,
+  RoomReplay,
+} from './replay.js';

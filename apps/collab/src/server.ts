@@ -5,6 +5,7 @@ import express from 'express';
 import { WebSocketServer } from 'ws';
 import type { HealthCheckResponse } from '@interviewr/shared';
 import type { RoomStore } from '@interviewr/shared/room-store';
+import type { ReplayRecorder } from './replay-recorder.js';
 import { YjsRoom } from './yjs-room.js';
 
 export interface CollabServerHandle {
@@ -17,7 +18,11 @@ function rejectUpgrade(socket: Duplex, statusCode: number, reason: string): void
   socket.destroy();
 }
 
-export function createCollabServer(roomStore: RoomStore, corsOrigin: string): CollabServerHandle {
+export function createCollabServer(
+  roomStore: RoomStore,
+  corsOrigin: string,
+  replayRecorder?: ReplayRecorder,
+): CollabServerHandle {
   // Kept intentionally isolated from API and code execution so editor sync
   // latency stays unaffected by untrusted execution load.
   const app = express();
@@ -41,9 +46,15 @@ export function createCollabServer(roomStore: RoomStore, corsOrigin: string): Co
   function getOrCreateRoom(roomId: string): YjsRoom {
     let room = rooms.get(roomId);
     if (!room) {
-      room = new YjsRoom(() => {
-        rooms.delete(roomId);
-      });
+      room = new YjsRoom(
+        () => {
+          rooms.delete(roomId);
+          void replayRecorder?.flushRoom(roomId);
+        },
+        (update) => {
+          replayRecorder?.record(roomId, update);
+        },
+      );
       rooms.set(roomId, room);
     }
     return room;
@@ -79,14 +90,18 @@ export function createCollabServer(roomStore: RoomStore, corsOrigin: string): Co
 
   return {
     server,
-    close: () =>
-      new Promise<void>((resolve) => {
-        for (const client of wss.clients) {
-          client.close();
-        }
+    close: async () => {
+      for (const client of wss.clients) {
+        client.close();
+      }
+      await new Promise<void>((resolve) => {
         wss.close(() => {
           server.close(() => resolve());
         });
-      }),
+      });
+      if (replayRecorder) {
+        await replayRecorder.close();
+      }
+    },
   };
 }
