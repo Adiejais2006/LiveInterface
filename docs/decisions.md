@@ -25,7 +25,7 @@
 ### 5. Root `docker-compose.yml` for stateful local dependencies
 
 - **Choice**: Place `docker-compose.yml` at the repository root for MongoDB 7 and Redis 7 (with AOF enabled).
-- **Why**: `docker compose up` works directly from the repo root with a single command. Redis AOF persistence is enabled early so BullMQ queue durability holds across restarts. Infrastructure templates for worker sandboxes will live in `infra/` in later phases.
+- **Why**: `docker compose up` works directly from the repo root with a single command. Redis AOF persistence is enabled early so BullMQ queue durability holds across restarts. Infrastructure templates for runner sandboxes and deployment live in `infra/`.
 
 ### 6. ESLint v9 flat config + Prettier
 
@@ -162,3 +162,32 @@
 
 - **Choice**: `GET /rooms/:id/replay` enforces `authenticateRoom(..., 'interviewer')` (`403` for candidates) and joins recorded Yjs update frames with submission timeline markers from `submissions`. The frontend `ReplayPage` calls `reconstructDocumentAt` (`@interviewr/shared`) to apply updates `<= t` into a fresh `Y.Doc` when scrubbing or playing at `1x`/`2x`/`4x`.
 - **Why**: Guarantees deterministic, bit-exact document state at any timestamp `t` without storing redundant full-text snapshots, while enforcing interviewer-only access in the API.
+
+## Phase 7 Setup — Gemini LLM Provider
+
+### 30. Server-side `@google/genai` JSON mode + Zod validation with graceful degradation
+
+- **Choice**: Keep `LLM_API_KEY`, `LLM_MODEL` (`gemini-3.7-flash`), and `LLM_PROVIDER=gemini` strictly inside `apps/api` (`apps/api/src/llm/gemini-client.ts`). Use `@google/genai` with `responseMimeType: 'application/json'`, validate every parsed payload with `zod`, and degrade cleanly to `status: 'unavailable'` when `LLM_API_KEY` is empty.
+- **Why**: Keeps the API key off the browser bundle, prevents malformed model outputs from reaching callers, and ensures missing credentials never crash core room, collab, or execution workflows.
+
+### 31. Prompt-injection isolation, retry-once, rate limiting & advisory-only AI outputs
+
+- **Choice**: Build all three interviewer AI features (`notes_to_rubric`, `failure_explanation`, `jd_to_blueprint`) in `apps/api/src/ai/` behind `authenticateRoom(..., 'interviewer')` (`403` for candidates) and a separate per-room `RedisAiRateLimiter` (`20 req/min`). Wrap all untrusted inputs (`code`, `stderr`, `notes`, `jobDescription`) inside `<UNTRUSTED_DATA>` delimiters with tag-stripping, enforce `maxOutputTokens` (`1024` default), log `usageMetadata` token counts (never keys), retry once on malformed/schema-invalid JSON, never persist AI outputs automatically, and render UI outputs as plain JSX text labeled as AI-generated.
+- **Why**: Prevents candidate code or job descriptions from hijacking rubric scores, protects hidden test cases from leakage, bounds Gemini spend, and keeps humans in full control of saved evaluations and problems.
+
+## Phase 8 — Production Hardening, Reverse Proxy & Public-Demo Protection
+
+### 32. Run workers on the host (never in a container with `docker.sock` mounted)
+
+- **Choice**: Package `web`, `api`, and `collab` in Docker images (`apps/*/Dockerfile`) behind Caddy in `docker-compose.prod.yml`, bind MongoDB (`27017`) and Redis (`6379`) strictly to `127.0.0.1` with authentication enabled, and run `apps/worker` on the host (or a separate worker VM) via `npm run workers` / `systemd`.
+- **Why**: Mounting `/var/run/docker.sock` inside a container effectively gives that container root over the host Docker daemon. Running workers directly on the host leaves zero Docker socket mounts inside application containers while still letting host workers connect to loopback-bound MongoDB/Redis.
+
+### 33. Single-origin Caddy reverse proxy with relative `/api` and `/collab` paths
+
+- **Choice**: Configure Caddy (`infra/deploy/Caddyfile`) to serve `web` at `/`, strip `/api/*` for `api:4000` (including `/ws/submissions`), and strip `/collab/*` for `collab:4001`, updating `apps/web/src/config.ts` so relative URLs resolve cleanly to `ws://` or `wss://` matching the page origin.
+- **Why**: Automatic HTTPS via Let's Encrypt applies to HTTP and WebSockets under a single domain/port pair (`80`/`443`) with no extra open service ports in the VPS firewall.
+
+### 34. Public-demo caps & fail-fast `NODE_ENV=production` startup guard
+
+- **Choice**: Add per-IP room creation rate limiting (`RedisIpRateLimiter`), an optional constant-time `ACCESS_CODE` gate on `POST /rooms` (advertised cleanly via `GET /config`), a global `MAX_QUEUED_JOBS` backpressure check (`503`) before enqueueing, and a distributed Redis lease semaphore (`RedisExecutionLimiter`, `MAX_GLOBAL_CONCURRENT_EXECUTIONS`) across all worker processes. Upgrade `BYPASS_RATE_LIMIT_FOR_LOAD_TEST=true` when `NODE_ENV=production` from silent ignore to an explicit startup error (`assertSafeProductionConfig`).
+- **Why**: Protects a public demo server from room-creation spam, unbounded queue buildup, and runaway host CPU/memory contention across workers without loosening any per-container Docker security flag, and ensures a misconfigured load-test flag can never accidentally ship live.

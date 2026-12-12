@@ -1,0 +1,14 @@
+node_modules
+*/node_modules
+*/*/node_modules
+dist
+*/dist
+*/*/dist
+.git
+.gitignore
+.env
+.env.*
+data
+docs
+scripts
+infra/runners

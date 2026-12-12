@@ -3,7 +3,7 @@ import type { Duplex } from 'node:stream';
 import cors from 'cors';
 import express from 'express';
 import { WebSocketServer } from 'ws';
-import type { HealthCheckResponse } from '@interviewr/shared';
+import { parseCorsOrigin, type HealthCheckResponse } from '@interviewr/shared';
 import type { RoomStore } from '@interviewr/shared/room-store';
 import type { ReplayRecorder } from './replay-recorder.js';
 import { YjsRoom } from './yjs-room.js';
@@ -26,7 +26,7 @@ export function createCollabServer(
   // Kept intentionally isolated from API and code execution so editor sync
   // latency stays unaffected by untrusted execution load.
   const app = express();
-  app.use(cors({ origin: corsOrigin }));
+  app.use(cors({ origin: parseCorsOrigin(corsOrigin) }));
 
   app.get('/health', (_req, res) => {
     const payload: HealthCheckResponse = {

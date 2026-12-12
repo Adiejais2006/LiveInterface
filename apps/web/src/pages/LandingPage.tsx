@@ -1,6 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import type { CreateRoomResponse, HealthCheckResponse, RoomLanguage } from '@interviewr/shared';
+import type {
+  CreateRoomResponse,
+  HealthCheckResponse,
+  PublicConfigResponse,
+  RoomLanguage,
+} from '@interviewr/shared';
 import { API_URL, COLLAB_URL } from '../config';
 
 interface ServiceProbe {
@@ -25,6 +30,8 @@ async function probeHealth(name: string, baseUrl: string): Promise<ServiceProbe>
 export function LandingPage() {
   const navigate = useNavigate();
   const [language, setLanguage] = useState<RoomLanguage>('javascript');
+  const [accessCode, setAccessCode] = useState('');
+  const [accessCodeRequired, setAccessCodeRequired] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [createdRoom, setCreatedRoom] = useState<CreateRoomResponse | null>(null);
@@ -38,6 +45,13 @@ export function LandingPage() {
     void Promise.all([probeHealth('API', API_URL), probeHealth('Collab', COLLAB_URL)]).then(
       setProbes,
     );
+    void fetch(`${API_URL}/config`)
+      .then(async (res) => {
+        if (!res.ok) return;
+        const cfg = (await res.json()) as PublicConfigResponse;
+        setAccessCodeRequired(Boolean(cfg.accessCodeRequired));
+      })
+      .catch(() => {});
   }, []);
 
   async function handleCreateRoom(e: FormEvent) {
@@ -49,11 +63,17 @@ export function LandingPage() {
       const res = await fetch(`${API_URL}/rooms`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ language }),
+        body: JSON.stringify({
+          language,
+          ...(accessCode.trim() ? { accessCode: accessCode.trim() } : {}),
+        }),
       });
 
       if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        const body = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+        if (body.code === 'ACCESS_CODE_REQUIRED') {
+          setAccessCodeRequired(true);
+        }
         throw new Error(body.error ?? `Failed to create room (HTTP ${res.status})`);
       }
 
@@ -122,6 +142,19 @@ export function LandingPage() {
                 <option value="python">Python</option>
               </select>
             </label>
+
+            {accessCodeRequired && (
+              <label className="field">
+                <span>Access Code</span>
+                <input
+                  type="password"
+                  placeholder="Enter demo access code"
+                  value={accessCode}
+                  onChange={(e) => setAccessCode(e.target.value)}
+                  required
+                />
+              </label>
+            )}
 
             <button type="submit" disabled={creating}>
               {creating ? 'Creating...' : 'Create Room'}

@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@google/genai": "^1.0.0",
     "@interviewr/shared": "*",
     "bullmq": "^5.40.0",
     "cors": "^2.8.5",
@@ -17,7 +18,8 @@
     "express": "^4.21.2",
     "ioredis": "^5.5.0",
     "mongodb": "^6.13.0",
-    "ws": "^8.18.0"
+    "ws": "^8.18.0",
+    "zod": "^3.24.2"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",

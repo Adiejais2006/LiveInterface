@@ -1,0 +1,160 @@
+# Production stack for Interviewr.
+# Note: The worker intentionally does NOT run here. Running a worker inside Docker
+# with /var/run/docker.sock mounted gives that container root-equivalent control
+# over the host Docker daemon. Instead, run apps/worker on the host (or a dedicated
+# worker VM) talking to MongoDB and Redis over localhost (127.0.0.1) with auth.
+
+services:
+  mongo:
+    image: mongo:7
+    container_name: interviewr-prod-mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:?Set MONGO_INITDB_ROOT_USERNAME}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:?Set MONGO_INITDB_ROOT_PASSWORD}
+      MONGO_INITDB_DATABASE: ${MONGO_DB_NAME:-interviewr}
+    ports:
+      # Bind ONLY to loopback so host workers can connect while preventing public exposure.
+      - '127.0.0.1:27017:27017'
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - backend
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'mongosh',
+          '--quiet',
+          '-u',
+          '${MONGO_INITDB_ROOT_USERNAME}',
+          '-p',
+          '${MONGO_INITDB_ROOT_PASSWORD}',
+          '--authenticationDatabase',
+          'admin',
+          '--eval',
+          'db.adminCommand("ping").ok',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: interviewr-prod-redis
+    restart: unless-stopped
+    command: ['sh', '-c', 'exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"']
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    ports:
+      # Bind ONLY to loopback so host workers can connect while preventing public exposure.
+      - '127.0.0.1:6379:6379'
+    volumes:
+      - redis_data:/data
+    networks:
+      - backend
+    healthcheck:
+      test: ['CMD', 'sh', '-c', 'redis-cli -a "$$REDIS_PASSWORD" ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: interviewr-prod-api
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    expose:
+      - '4000'
+    environment:
+      NODE_ENV: production
+      API_PORT: 4000
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost}
+      MONGO_URI: mongodb://${MONGO_INITDB_ROOT_USERNAME}:${MONGO_INITDB_ROOT_PASSWORD}@mongo:27017/${MONGO_DB_NAME:-interviewr}?authSource=admin
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      STORAGE_DIR: /app/data/artifacts
+      # Must remain false in production; api refuses to boot if enabled when NODE_ENV=production.
+      BYPASS_RATE_LIMIT_FOR_LOAD_TEST: 'false'
+      ACCESS_CODE: ${ACCESS_CODE:-}
+      ROOM_CREATE_RATE_LIMIT_MAX: ${ROOM_CREATE_RATE_LIMIT_MAX:-10}
+      ROOM_CREATE_RATE_LIMIT_WINDOW_MS: ${ROOM_CREATE_RATE_LIMIT_WINDOW_MS:-600000}
+      MAX_QUEUED_JOBS: ${MAX_QUEUED_JOBS:-100}
+      LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-gemini-3.7-flash}
+      LLM_MAX_OUTPUT_TOKENS: ${LLM_MAX_OUTPUT_TOKENS:-1024}
+    volumes:
+      - api_artifacts:/app/data/artifacts
+    networks:
+      - backend
+
+  collab:
+    build:
+      context: .
+      dockerfile: apps/collab/Dockerfile
+    container_name: interviewr-prod-collab
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    expose:
+      - '4001'
+    environment:
+      NODE_ENV: production
+      COLLAB_PORT: 4001
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost}
+      MONGO_URI: mongodb://${MONGO_INITDB_ROOT_USERNAME}:${MONGO_INITDB_ROOT_PASSWORD}@mongo:27017/${MONGO_DB_NAME:-interviewr}?authSource=admin
+      MAX_REPLAY_BYTES_PER_ROOM: ${MAX_REPLAY_BYTES_PER_ROOM:-2097152}
+    networks:
+      - backend
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-/api}
+        VITE_COLLAB_URL: ${VITE_COLLAB_URL:-/collab}
+    container_name: interviewr-prod-web
+    restart: unless-stopped
+    expose:
+      - '80'
+    networks:
+      - backend
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: interviewr-prod-caddy
+    restart: unless-stopped
+    depends_on:
+      - api
+      - collab
+      - web
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-http://localhost}
+    volumes:
+      - ./infra/deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - backend
+
+networks:
+  backend:
+    driver: bridge
+
+volumes:
+  mongo_data:
+  redis_data:
+  api_artifacts:
+  caddy_data:
+  caddy_config:

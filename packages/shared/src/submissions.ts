@@ -5,6 +5,10 @@ export const SUBMISSION_STATUS_CHANNEL = 'submission-status';
 export const MAX_CODE_BYTES = 64 * 1024;
 export const ROOM_RATE_LIMIT_MAX = 10;
 export const ROOM_RATE_LIMIT_WINDOW_MS = 60_000;
+export const ROOM_CREATE_IP_RATE_LIMIT_MAX = 10;
+export const ROOM_CREATE_IP_RATE_LIMIT_WINDOW_MS = 600_000;
+export const DEFAULT_MAX_QUEUED_JOBS = 1000;
+export const DEFAULT_MAX_GLOBAL_CONCURRENT_EXECUTIONS = 8;
 
 export type SubmissionStatus = 'queued' | 'running' | 'done' | 'failed';
 

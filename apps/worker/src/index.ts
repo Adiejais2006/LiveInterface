@@ -5,6 +5,7 @@ import dotenv from 'dotenv';
 import { Redis } from 'ioredis';
 import { MongoClient } from 'mongodb';
 import {
+  DEFAULT_MAX_GLOBAL_CONCURRENT_EXECUTIONS,
   SUBMISSIONS_QUEUE_NAME,
   SUBMISSION_STATUS_CHANNEL,
   type SubmissionJobPayload,
@@ -13,12 +14,17 @@ import {
 import { MongoProblemStore } from '@interviewr/shared/problem-store';
 import { MongoSubmissionStore } from '@interviewr/shared/submission-store';
 import { cleanupOrphanContainers } from './docker-runner.js';
+import { RedisExecutionLimiter } from './execution-limiter.js';
 import { processSubmissionJob } from './processor.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
 
 const concurrency = Math.max(1, Number(process.env.WORKER_CONCURRENCY ?? 2));
+const maxGlobalConcurrentExecutions = Math.max(
+  1,
+  Number(process.env.MAX_GLOBAL_CONCURRENT_EXECUTIONS ?? DEFAULT_MAX_GLOBAL_CONCURRENT_EXECUTIONS),
+);
 const lockDuration = Math.max(1000, Number(process.env.WORKER_LOCK_DURATION_MS ?? 30_000));
 const stalledInterval = Math.max(500, Number(process.env.WORKER_STALLED_INTERVAL_MS ?? 30_000));
 const maxStalledCount = Math.max(1, Number(process.env.WORKER_MAX_STALLED_COUNT ?? 1));
@@ -41,6 +47,7 @@ console.log('[worker] connected to MongoDB');
 
 const bullConnection = new Redis(redisUrl, { maxRetriesPerRequest: null });
 const statusPublisher = new Redis(redisUrl);
+const executionLimiter = new RedisExecutionLimiter(statusPublisher, maxGlobalConcurrentExecutions);
 const db = mongoClient.db();
 const problemStore = new MongoProblemStore(db);
 const submissionStore = new MongoSubmissionStore(db);
@@ -53,11 +60,13 @@ const worker = new Worker<SubmissionJobPayload>(
   SUBMISSIONS_QUEUE_NAME,
   async (job) => {
     console.log(`[worker] processing submission ${job.data.submissionId} (${job.data.language})`);
-    await processSubmissionJob(job.data, {
-      submissionStore,
-      problemStore,
-      publishStatus,
-    });
+    await executionLimiter.withSlot(() =>
+      processSubmissionJob(job.data, {
+        submissionStore,
+        problemStore,
+        publishStatus,
+      }),
+    );
     console.log(`[worker] completed submission ${job.data.submissionId}`);
   },
   {

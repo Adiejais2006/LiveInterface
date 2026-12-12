@@ -1,0 +1,18 @@
+{$SITE_ADDRESS:http://localhost} {
+  encode gzip
+
+  # Control-plane API and submission status WebSocket
+  handle_path /api/* {
+    reverse_proxy api:4000
+  }
+
+  # Isolated Yjs collaboration WebSocket and health endpoint
+  handle_path /collab/* {
+    reverse_proxy collab:4001
+  }
+
+  # React + Monaco SPA frontend
+  handle {
+    reverse_proxy web:80
+  }
+}

@@ -17,6 +17,7 @@
     "measure:latency": "node scripts/measure-collab-latency.mjs",
     "workers": "npm run build --workspace=@interviewr/shared --workspace=@interviewr/worker && node scripts/start-workers.mjs",
     "load-test": "node scripts/load-test/index.mjs",
+    "demo": "node scripts/demo-mode.mjs",
     "benchmark": "npm run build --workspace=@interviewr/shared --workspace=@interviewr/worker && node scripts/load-test/benchmark-suite.mjs",
     "test:no-exec": "npm run build && node scripts/test-no-code-on-api.mjs",
     "test:phase1": "npm run build && node scripts/test-phase1.mjs",
@@ -25,6 +26,9 @@
     "test:phase3": "npm run build && node scripts/verify-seed-problems.mjs && node scripts/test-phase3.mjs",
     "test:phase6a": "npm run build && node scripts/test-phase6a.mjs",
     "test:phase6b": "npm run build && node scripts/test-phase6b.mjs",
+    "test:llm": "npm run build && node scripts/test-llm-setup.mjs",
+    "test:phase7": "npm run build && node scripts/test-phase7.mjs",
+    "test:phase8": "npm run build && node scripts/test-phase8.mjs",
     "test:attacks": "npm run build --workspace=@interviewr/shared && npm run test:attacks --workspace=@interviewr/worker"
   },
   "devDependencies": {

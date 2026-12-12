@@ -88,19 +88,22 @@ export class RedisRoomRateLimiter implements RoomRateLimiter {
   private readonly redis: Redis;
   private readonly maxRequests: number;
   private readonly windowMs: number;
+  private readonly keyPrefix: string;
 
   constructor(
     redis: Redis,
     maxRequests = ROOM_RATE_LIMIT_MAX,
     windowMs = ROOM_RATE_LIMIT_WINDOW_MS,
+    keyPrefix = 'ratelimit:submissions',
   ) {
     this.redis = redis;
     this.maxRequests = maxRequests;
     this.windowMs = windowMs;
+    this.keyPrefix = keyPrefix;
   }
 
-  async consume(roomId: string): Promise<RateLimitResult> {
-    const key = `ratelimit:submissions:${roomId}`;
+  async consume(bucketKey: string): Promise<RateLimitResult> {
+    const key = `${this.keyPrefix}:${bucketKey}`;
     const count = await this.redis.incr(key);
     if (count === 1) {
       await this.redis.pexpire(key, this.windowMs);
@@ -113,6 +116,12 @@ export class RedisRoomRateLimiter implements RoomRateLimiter {
     const ttlMs = await this.redis.pttl(key);
     const retryAfterSeconds = Math.max(1, Math.ceil((ttlMs > 0 ? ttlMs : this.windowMs) / 1000));
     return { allowed: false, retryAfterSeconds };
+  }
+}
+
+export class RedisIpRateLimiter extends RedisRoomRateLimiter {
+  constructor(redis: Redis, maxRequests: number, windowMs: number) {
+    super(redis, maxRequests, windowMs, 'ratelimit:rooms');
   }
 }
 

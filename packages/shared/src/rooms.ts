@@ -10,6 +10,21 @@ export function isRoomLanguage(value: unknown): value is RoomLanguage {
 
 export interface CreateRoomRequest {
   language?: RoomLanguage;
+  accessCode?: string;
+}
+
+export interface PublicConfigResponse {
+  accessCodeRequired: boolean;
+}
+
+export function parseCorsOrigin(raw: string): string | string[] {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '*') return '*';
+  if (!trimmed.includes(',')) return trimmed;
+  return trimmed
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter((origin) => origin.length > 0);
 }
 
 export interface CreateRoomResponse {

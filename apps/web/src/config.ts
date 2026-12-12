@@ -8,6 +8,10 @@ export function toWebSocketUrl(httpUrl: string): string {
   if (httpUrl.startsWith('http://')) {
     return `ws://${httpUrl.slice('http://'.length)}`;
   }
+  if (httpUrl.startsWith('/') && typeof window !== 'undefined') {
+    const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${wsProtocol}//${window.location.host}${httpUrl}`;
+  }
   return httpUrl;
 }
 

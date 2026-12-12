@@ -1,19 +1,28 @@
+import crypto from 'node:crypto';
 import express from 'express';
 import cors from 'cors';
 import {
+  AI_RATE_LIMIT_MAX,
+  DEFAULT_MAX_QUEUED_JOBS,
+  MAX_AI_JD_CHARS,
+  MAX_AI_NOTES_CHARS,
   MAX_CODE_BYTES,
   MAX_EVIDENCE_LENGTH,
   MAX_NOTE_LENGTH,
+  ROOM_CREATE_IP_RATE_LIMIT_MAX,
+  ROOM_CREATE_IP_RATE_LIMIT_WINDOW_MS,
   ROOM_RATE_LIMIT_MAX,
   isProblemDifficulty,
   isRoomLanguage,
   isRubricCategory,
   maskProblemForRole,
   maskSubmissionViewForRole,
+  parseCorsOrigin,
   type CreateProblemInput,
   type CreateRoomRequest,
   type HealthCheckResponse,
   type OpsMetrics,
+  type PublicConfigResponse,
   type ReplaySubmissionMarker,
   type ReplayUpdateFrame,
   type RoomReplay,
@@ -31,7 +40,20 @@ import type { ProblemStore } from '@interviewr/shared/problem-store';
 import { InMemoryReplayStore, type ReplayStore } from '@interviewr/shared/replay-store';
 import type { RoomStore } from '@interviewr/shared/room-store';
 import { toSubmissionView, type SubmissionStore } from '@interviewr/shared/submission-store';
-import type { RoomRateLimiter, StatusPublisher, SubmissionQueue } from './submission-infra.js';
+import {
+  AiAssistantService,
+  GeminiJsonClient,
+  InMemoryAiRateLimiter,
+  type AiRateLimiter,
+  type LlmClient,
+} from './ai/service.js';
+import type { LlmJsonResult } from './llm/gemini-client.js';
+import {
+  InMemoryRoomRateLimiter,
+  type RoomRateLimiter,
+  type StatusPublisher,
+  type SubmissionQueue,
+} from './submission-infra.js';
 
 export interface ApiAppDeps {
   roomStore: RoomStore;
@@ -39,10 +61,21 @@ export interface ApiAppDeps {
   submissionStore: SubmissionStore;
   interviewerStore?: InterviewerStore;
   replayStore?: ReplayStore;
+  llmClient?: LlmClient;
+  aiRateLimiter?: AiRateLimiter;
   submissionQueue: SubmissionQueue;
   rateLimiter: RoomRateLimiter;
+  roomCreateRateLimiter?: RoomRateLimiter;
+  accessCode?: string;
+  maxQueuedJobs?: number;
   statusPublisher: StatusPublisher;
   corsOrigin: string;
+}
+
+function timingSafeMatch(provided: string, expected: string): boolean {
+  const providedHash = crypto.createHash('sha256').update(provided).digest();
+  const expectedHash = crypto.createHash('sha256').update(expected).digest();
+  return crypto.timingSafeEqual(providedHash, expectedHash);
 }
 
 function extractToken(req: express.Request): string {
@@ -215,14 +248,26 @@ export function createApiApp(deps: ApiAppDeps): express.Express {
     submissionStore,
     interviewerStore = new InMemoryInterviewerStore(),
     replayStore = new InMemoryReplayStore(),
+    llmClient = new GeminiJsonClient({ provider: 'gemini', apiKey: '', model: 'gemini-3.7-flash' }),
+    aiRateLimiter = new InMemoryAiRateLimiter(),
     submissionQueue,
     rateLimiter,
+    roomCreateRateLimiter = new InMemoryRoomRateLimiter(
+      ROOM_CREATE_IP_RATE_LIMIT_MAX,
+      ROOM_CREATE_IP_RATE_LIMIT_WINDOW_MS,
+    ),
+    accessCode = '',
+    maxQueuedJobs = DEFAULT_MAX_QUEUED_JOBS,
     statusPublisher,
     corsOrigin,
   } = deps;
 
+  const normalizedAccessCode = accessCode.trim();
+  const aiAssistant = new AiAssistantService(llmClient);
+
   const app = express();
-  app.use(cors({ origin: corsOrigin }));
+  app.set('trust proxy', 1);
+  app.use(cors({ origin: parseCorsOrigin(corsOrigin) }));
   app.use(express.json({ limit: '128kb' }));
 
   async function authenticateRoom(
@@ -269,6 +314,17 @@ export function createApiApp(deps: ApiAppDeps): express.Express {
     res.status(200).json(payload);
   });
 
+  app.get('/ai/status', (_req, res) => {
+    res.status(200).json(llmClient.getStatus());
+  });
+
+  app.get('/config', (_req, res) => {
+    const payload: PublicConfigResponse = {
+      accessCodeRequired: normalizedAccessCode.length > 0,
+    };
+    res.status(200).json(payload);
+  });
+
   app.get('/ops/metrics', async (_req, res, next) => {
     try {
       const [queueMetrics, windowStats] = await Promise.all([
@@ -291,7 +347,32 @@ export function createApiApp(deps: ApiAppDeps): express.Express {
 
   app.post('/rooms', async (req, res, next) => {
     try {
+      const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+      const ipRate = await roomCreateRateLimiter.consume(clientIp);
+      if (!ipRate.allowed) {
+        res.setHeader('Retry-After', String(ipRate.retryAfterSeconds));
+        res.status(429).json({
+          error: 'Too many room creation requests from this IP. Please try again later.',
+        });
+        return;
+      }
+
       const body = (req.body ?? {}) as CreateRoomRequest;
+
+      if (normalizedAccessCode.length > 0) {
+        const providedCode =
+          typeof body.accessCode === 'string'
+            ? body.accessCode.trim()
+            : (req.header('x-access-code') ?? '').trim();
+        if (!providedCode || !timingSafeMatch(providedCode, normalizedAccessCode)) {
+          res.status(403).json({
+            error: 'Valid access code required to create a room.',
+            code: 'ACCESS_CODE_REQUIRED',
+          });
+          return;
+        }
+      }
+
       const language = body.language ?? 'javascript';
 
       if (!isRoomLanguage(language)) {
@@ -506,6 +587,17 @@ export function createApiApp(deps: ApiAppDeps): express.Express {
           error: `Rate limit exceeded: maximum ${ROOM_RATE_LIMIT_MAX} submissions per minute per room.`,
         });
         return;
+      }
+
+      if (maxQueuedJobs > 0 && submissionQueue.getMetrics) {
+        const metrics = await submissionQueue.getMetrics();
+        if (metrics.queueDepth + metrics.activeJobs >= maxQueuedJobs) {
+          res.setHeader('Retry-After', '5');
+          res.status(503).json({
+            error: `Execution queue is at capacity (${maxQueuedJobs} active/queued jobs). Please try again shortly.`,
+          });
+          return;
+        }
       }
 
       // Candidate code is NEVER executed in the API process. We only persist and enqueue.
@@ -800,6 +892,110 @@ export function createApiApp(deps: ApiAppDeps): express.Express {
       };
 
       res.status(200).json(payload);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  async function enforceAiRateLimit(res: express.Response, roomId: string): Promise<boolean> {
+    const rate = await aiRateLimiter.consume(roomId);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+      res.status(429).json({
+        error: `AI rate limit exceeded: maximum ${AI_RATE_LIMIT_MAX} requests per minute per room.`,
+      });
+      return false;
+    }
+    return true;
+  }
+
+  function sendAiResult<T>(res: express.Response, result: LlmJsonResult<T>): void {
+    if (result.ok) {
+      res.status(200).json({ aiGenerated: true, data: result.data });
+      return;
+    }
+    if (result.status === 'unavailable') {
+      res.status(503).json({ status: 'unavailable', error: result.error });
+      return;
+    }
+    res.status(502).json({ status: 'error', error: result.error });
+  }
+
+  // Interviewer-only Phase 7 AI assistant routes (candidate tokens receive 403).
+  app.post('/rooms/:id/ai/rubric-suggestions', async (req, res, next) => {
+    try {
+      const room = await authenticateRoom(req, res, req.params.id, 'interviewer');
+      if (!room) return;
+      if (!(await enforceAiRateLimit(res, room.roomId))) return;
+
+      const notes = await interviewerStore.listNotes(room.roomId);
+      if (notes.length === 0) {
+        res.status(400).json({
+          error: 'Add at least one interviewer note before requesting rubric suggestions.',
+        });
+        return;
+      }
+
+      const totalChars = notes.map((n) => n.text).join('\n').length;
+      if (totalChars > MAX_AI_NOTES_CHARS) {
+        res.status(400).json({
+          error: `Notes exceed maximum AI input size of ${MAX_AI_NOTES_CHARS} characters.`,
+        });
+        return;
+      }
+
+      const result = await aiAssistant.suggestRubricFromNotes(notes);
+      sendAiResult(res, result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/rooms/:id/ai/explain-failure', async (req, res, next) => {
+    try {
+      const room = await authenticateRoom(req, res, req.params.id, 'interviewer');
+      if (!room) return;
+      if (!(await enforceAiRateLimit(res, room.roomId))) return;
+
+      const body = (req.body ?? {}) as { submissionId?: unknown };
+      if (typeof body.submissionId !== 'string' || body.submissionId.trim().length === 0) {
+        res.status(400).json({ error: 'submissionId must be a non-empty string.' });
+        return;
+      }
+
+      const submission = await submissionStore.getSubmission(room.roomId, body.submissionId.trim());
+      if (!submission) {
+        res.status(404).json({ error: 'Submission not found in this room.' });
+        return;
+      }
+
+      const result = await aiAssistant.explainSubmissionFailure(submission);
+      sendAiResult(res, result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/rooms/:id/ai/jd-blueprint', async (req, res, next) => {
+    try {
+      const room = await authenticateRoom(req, res, req.params.id, 'interviewer');
+      if (!room) return;
+      if (!(await enforceAiRateLimit(res, room.roomId))) return;
+
+      const body = (req.body ?? {}) as { jobDescription?: unknown };
+      if (typeof body.jobDescription !== 'string' || body.jobDescription.trim().length === 0) {
+        res.status(400).json({ error: 'jobDescription must be a non-empty string.' });
+        return;
+      }
+      if (body.jobDescription.length > MAX_AI_JD_CHARS) {
+        res.status(400).json({
+          error: `jobDescription exceeds maximum size of ${MAX_AI_JD_CHARS} characters.`,
+        });
+        return;
+      }
+
+      const result = await aiAssistant.generateJdBlueprint(body.jobDescription.trim());
+      sendAiResult(res, result);
     } catch (err) {
       next(err);
     }

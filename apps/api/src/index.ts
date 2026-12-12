@@ -9,10 +9,13 @@ import { MongoReplayStore } from '@interviewr/shared/replay-store';
 import { MongoRoomStore } from '@interviewr/shared/room-store';
 import { SEED_PROBLEM_INPUTS } from '@interviewr/shared/seed-problems';
 import { MongoSubmissionStore } from '@interviewr/shared/submission-store';
+import { GeminiJsonClient, RedisAiRateLimiter, loadLlmConfigFromEnv } from './ai/service.js';
+import { loadApiRuntimeConfig } from './config.js';
 import { createApiServer } from './server.js';
 import {
   BullMqSubmissionQueue,
   NoopRateLimiter,
+  RedisIpRateLimiter,
   RedisRoomRateLimiter,
   RedisStatusBus,
 } from './submission-infra.js';
@@ -20,10 +23,8 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
 
-const port = Number(process.env.API_PORT ?? 4000);
-const corsOrigin = process.env.CORS_ORIGIN ?? 'http://localhost:5173';
-const mongoUri = process.env.MONGO_URI ?? 'mongodb://localhost:27017/interviewr';
-const redisUrl = process.env.REDIS_URL ?? 'redis://localhost:6379';
+const config = loadApiRuntimeConfig(process.env);
+const { port, corsOrigin, mongoUri, redisUrl } = config;
 
 const mongoClient = new MongoClient(mongoUri);
 await mongoClient.connect();
@@ -39,8 +40,7 @@ if (seededCount > 0) {
 const redisConnection = new Redis(redisUrl, { maxRetriesPerRequest: null });
 const statusBus = new RedisStatusBus(redisUrl);
 const submissionQueue = new BullMqSubmissionQueue(redisConnection);
-const bypassRateLimit =
-  process.env.BYPASS_RATE_LIMIT_FOR_LOAD_TEST === 'true' && process.env.NODE_ENV !== 'production';
+const bypassRateLimit = config.bypassSubmissionRateLimit;
 if (bypassRateLimit) {
   console.warn(
     '[api] WARNING: per-room submission rate limit bypassed (BYPASS_RATE_LIMIT_FOR_LOAD_TEST=true)',
@@ -49,6 +49,18 @@ if (bypassRateLimit) {
 const rateLimiter = bypassRateLimit
   ? new NoopRateLimiter()
   : new RedisRoomRateLimiter(redisConnection);
+const roomCreateRateLimiter = bypassRateLimit
+  ? new NoopRateLimiter()
+  : new RedisIpRateLimiter(
+      redisConnection,
+      config.roomCreateRateLimitMax,
+      config.roomCreateRateLimitWindowMs,
+    );
+
+const llmClient = new GeminiJsonClient(loadLlmConfigFromEnv());
+if (!llmClient.getStatus().available) {
+  console.log('[api] LLM provider unavailable (LLM_API_KEY is empty); core services unaffected');
+}
 
 const apiServer = createApiServer({
   roomStore: new MongoRoomStore(db),
@@ -56,8 +68,13 @@ const apiServer = createApiServer({
   submissionStore: new MongoSubmissionStore(db),
   interviewerStore: new MongoInterviewerStore(db),
   replayStore: new MongoReplayStore(db),
+  llmClient,
+  aiRateLimiter: new RedisAiRateLimiter(redisConnection),
   submissionQueue,
   rateLimiter,
+  roomCreateRateLimiter,
+  accessCode: config.accessCode,
+  maxQueuedJobs: config.maxQueuedJobs,
   statusPublisher: statusBus,
   statusSubscriber: statusBus,
   corsOrigin,

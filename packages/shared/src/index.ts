@@ -13,10 +13,11 @@ export interface HealthCheckResponse {
 export type SupportedLanguage = 'javascript' | 'typescript' | 'python';
 
 export type { Storage } from './storage.js';
-export { ROOM_LANGUAGES, isRoomLanguage } from './rooms.js';
+export { ROOM_LANGUAGES, isRoomLanguage, parseCorsOrigin } from './rooms.js';
 export type {
   CreateRoomRequest,
   CreateRoomResponse,
+  PublicConfigResponse,
   RoomLanguage,
   RoomRole,
   ValidateRoomResponse,
@@ -35,7 +36,11 @@ export type {
   UpdateProblemInput,
 } from './problems.js';
 export {
+  DEFAULT_MAX_GLOBAL_CONCURRENT_EXECUTIONS,
+  DEFAULT_MAX_QUEUED_JOBS,
   MAX_CODE_BYTES,
+  ROOM_CREATE_IP_RATE_LIMIT_MAX,
+  ROOM_CREATE_IP_RATE_LIMIT_WINDOW_MS,
   ROOM_RATE_LIMIT_MAX,
   ROOM_RATE_LIMIT_WINDOW_MS,
   SUBMISSIONS_QUEUE_NAME,
@@ -82,3 +87,16 @@ export type {
   ReplayUpdateFrame,
   RoomReplay,
 } from './replay.js';
+export {
+  AI_RATE_LIMIT_MAX,
+  AI_RATE_LIMIT_WINDOW_MS,
+  MAX_AI_JD_CHARS,
+  MAX_AI_NOTES_CHARS,
+  MAX_AI_STDERR_CHARS,
+} from './ai.js';
+export type {
+  AiFailureExplanation,
+  AiFeatureResponse,
+  AiJdBlueprint,
+  AiRubricSuggestions,
+} from './ai.js';

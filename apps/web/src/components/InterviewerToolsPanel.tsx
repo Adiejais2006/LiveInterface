@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  MAX_AI_JD_CHARS,
   MAX_EVIDENCE_LENGTH,
   MAX_NOTE_LENGTH,
   RUBRIC_CATEGORIES,
   RUBRIC_CATEGORY_LABELS,
+  type AiFailureExplanation,
+  type AiFeatureResponse,
+  type AiJdBlueprint,
+  type AiRubricSuggestions,
   type InterviewerNote,
   type RoomRubric,
   type RubricCategory,
@@ -19,8 +24,13 @@ interface InterviewerToolsPanelProps {
   submissions: SubmissionView[];
 }
 
+interface AiStatusResponse {
+  status: 'available' | 'unavailable';
+  available: boolean;
+}
+
 export function InterviewerToolsPanel({ roomId, token, submissions }: InterviewerToolsPanelProps) {
-  const [activeTab, setActiveTab] = useState<'notes' | 'rubric'>('notes');
+  const [activeTab, setActiveTab] = useState<'notes' | 'rubric' | 'blueprint'>('notes');
   const [notes, setNotes] = useState<InterviewerNote[]>([]);
   const [noteText, setNoteText] = useState('');
   const [linkedSubmissionId, setLinkedSubmissionId] = useState('');
@@ -30,18 +40,29 @@ export function InterviewerToolsPanel({ roomId, token, submissions }: Interviewe
   const [draftEntries, setDraftEntries] = useState<RubricEntries>({});
   const [savingRubric, setSavingRubric] = useState(false);
   const [finishing, setFinishing] = useState(false);
+
+  const [aiAvailable, setAiAvailable] = useState<boolean>(false);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [failureExplanation, setFailureExplanation] = useState<{
+    submissionId: string;
+    data: AiFailureExplanation;
+  } | null>(null);
+  const [jobDescription, setJobDescription] = useState('');
+  const [blueprint, setBlueprint] = useState<AiJdBlueprint | null>(null);
+
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const loadToolsData = useCallback(async () => {
     try {
-      const [notesRes, rubricRes] = await Promise.all([
+      const [notesRes, rubricRes, aiRes] = await Promise.all([
         fetch(
           `${API_URL}/rooms/${encodeURIComponent(roomId)}/notes?token=${encodeURIComponent(token)}`,
         ),
         fetch(
           `${API_URL}/rooms/${encodeURIComponent(roomId)}/rubric?token=${encodeURIComponent(token)}`,
         ),
+        fetch(`${API_URL}/ai/status`),
       ]);
 
       if (notesRes.ok) {
@@ -52,6 +73,10 @@ export function InterviewerToolsPanel({ roomId, token, submissions }: Interviewe
         const rubricData = (await rubricRes.json()) as RoomRubric;
         setRubric(rubricData);
         setDraftEntries(rubricData.entries);
+      }
+      if (aiRes.ok) {
+        const aiData = (await aiRes.json()) as AiStatusResponse;
+        setAiAvailable(aiData.available);
       }
     } catch {
       // Keep UI usable on transient fetch issues
@@ -170,6 +195,119 @@ export function InterviewerToolsPanel({ roomId, token, submissions }: Interviewe
     }
   }
 
+  async function handleSuggestRubric() {
+    setAiLoading(true);
+    setError(null);
+    setStatusMessage(null);
+
+    try {
+      const res = await fetch(
+        `${API_URL}/rooms/${encodeURIComponent(roomId)}/ai/rubric-suggestions?token=${encodeURIComponent(token)}`,
+        { method: 'POST' },
+      );
+      const body = (await res.json().catch(() => ({}))) as
+        AiFeatureResponse<AiRubricSuggestions> | { status?: string; error?: string };
+
+      if (res.status === 503 || ('status' in body && body.status === 'unavailable')) {
+        setAiAvailable(false);
+        throw new Error('AI features are unavailable.');
+      }
+      if (!res.ok || !('data' in body)) {
+        throw new Error(
+          ('error' in body && body.error) || `AI request failed (HTTP ${res.status})`,
+        );
+      }
+
+      setDraftEntries(body.data);
+      setStatusMessage(
+        'AI-generated rubric suggestions loaded into draft — review and click Save Rubric to store.',
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to suggest rubric');
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
+  async function handleExplainFailure() {
+    const targetSubmissionId = linkedSubmissionId || submissions[0]?.submissionId;
+    if (!targetSubmissionId) {
+      setError('Select or run a submission first to explain its failure.');
+      return;
+    }
+
+    setAiLoading(true);
+    setError(null);
+    setStatusMessage(null);
+
+    try {
+      const res = await fetch(
+        `${API_URL}/rooms/${encodeURIComponent(roomId)}/ai/explain-failure?token=${encodeURIComponent(token)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ submissionId: targetSubmissionId }),
+        },
+      );
+      const body = (await res.json().catch(() => ({}))) as
+        AiFeatureResponse<AiFailureExplanation> | { status?: string; error?: string };
+
+      if (res.status === 503 || ('status' in body && body.status === 'unavailable')) {
+        setAiAvailable(false);
+        throw new Error('AI features are unavailable.');
+      }
+      if (!res.ok || !('data' in body)) {
+        throw new Error(
+          ('error' in body && body.error) || `AI request failed (HTTP ${res.status})`,
+        );
+      }
+
+      setFailureExplanation({ submissionId: targetSubmissionId, data: body.data });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to explain failure');
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
+  async function handleGenerateBlueprint(e: FormEvent) {
+    e.preventDefault();
+    if (!jobDescription.trim()) return;
+
+    setAiLoading(true);
+    setError(null);
+    setStatusMessage(null);
+
+    try {
+      const res = await fetch(
+        `${API_URL}/rooms/${encodeURIComponent(roomId)}/ai/jd-blueprint?token=${encodeURIComponent(token)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jobDescription }),
+        },
+      );
+      const body = (await res.json().catch(() => ({}))) as
+        AiFeatureResponse<AiJdBlueprint> | { status?: string; error?: string };
+
+      if (res.status === 503 || ('status' in body && body.status === 'unavailable')) {
+        setAiAvailable(false);
+        throw new Error('AI features are unavailable.');
+      }
+      if (!res.ok || !('data' in body)) {
+        throw new Error(
+          ('error' in body && body.error) || `AI request failed (HTTP ${res.status})`,
+        );
+      }
+
+      setBlueprint(body.data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to generate blueprint');
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
   const isFinished = rubric?.finished ?? false;
   const summaryPath = `/rooms/${encodeURIComponent(roomId)}/summary?token=${encodeURIComponent(token)}`;
   const replayPath = `/rooms/${encodeURIComponent(roomId)}/replay?token=${encodeURIComponent(token)}`;
@@ -207,6 +345,13 @@ export function InterviewerToolsPanel({ roomId, token, submissions }: Interviewe
           >
             Rubric
           </button>
+          <button
+            type="button"
+            className={`tab-btn ${activeTab === 'blueprint' ? 'tab-active' : ''}`}
+            onClick={() => setActiveTab('blueprint')}
+          >
+            JD AI
+          </button>
         </div>
 
         {isFinished ? (
@@ -218,7 +363,7 @@ export function InterviewerToolsPanel({ roomId, token, submissions }: Interviewe
             onClick={() => void handleFinishInterview()}
             disabled={finishing}
           >
-            {finishing ? 'Finishing...' : 'Finish Interview'}
+            {finishing ? 'Finishing...' : 'Finish'}
           </button>
         )}
       </div>
@@ -226,7 +371,7 @@ export function InterviewerToolsPanel({ roomId, token, submissions }: Interviewe
       {error && <p className="error-text">{error}</p>}
       {statusMessage && <p className="success-text">{statusMessage}</p>}
 
-      {activeTab === 'notes' ? (
+      {activeTab === 'notes' && (
         <div className="interviewer-body">
           <form className="stack" onSubmit={(e) => void handleAddNote(e)}>
             <textarea
@@ -239,12 +384,12 @@ export function InterviewerToolsPanel({ roomId, token, submissions }: Interviewe
             />
 
             <label className="field">
-              <span>Link submission (optional)</span>
+              <span>Submission (for note link or AI explain)</span>
               <select
                 value={linkedSubmissionId}
                 onChange={(e) => setLinkedSubmissionId(e.target.value)}
               >
-                <option value="">None</option>
+                <option value="">Latest / None</option>
                 {submissions.map((sub) => (
                   <option key={sub.submissionId} value={sub.submissionId}>
                     {sub.submissionId.slice(0, 8)} · {sub.language}
@@ -256,10 +401,47 @@ export function InterviewerToolsPanel({ roomId, token, submissions }: Interviewe
               </select>
             </label>
 
-            <button type="submit" disabled={savingNote}>
-              {savingNote ? 'Saving...' : 'Add Note'}
-            </button>
+            <div className="toolbar-group">
+              <button type="submit" disabled={savingNote}>
+                {savingNote ? 'Saving...' : 'Add Note'}
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={!aiAvailable || aiLoading || submissions.length === 0}
+                onClick={() => void handleExplainFailure()}
+              >
+                {!aiAvailable
+                  ? 'AI: unavailable'
+                  : aiLoading
+                    ? 'Explaining...'
+                    : 'AI: Explain Failure'}
+              </button>
+            </div>
           </form>
+
+          {failureExplanation && (
+            <div className="ai-card" aria-label="AI failure explanation">
+              <div className="sample-card-header">
+                <strong>AI-Generated Explanation</strong>
+                <span className="badge badge-info">
+                  {failureExplanation.submissionId.slice(0, 8)}
+                </span>
+              </div>
+              <p className="note-text">
+                <strong>Summary:</strong> {failureExplanation.data.summary}
+              </p>
+              <p className="note-text">
+                <strong>Root Cause:</strong> {failureExplanation.data.likelyRootCause}
+              </p>
+              <p className="note-text">
+                <strong>Time Complexity:</strong> {failureExplanation.data.estimatedTimeComplexity}
+              </p>
+              <p className="note-text">
+                <strong>Follow-up:</strong> {failureExplanation.data.followUpPrompt}
+              </p>
+            </div>
+          )}
 
           <ul className="notes-list">
             {notes.length === 0 ? (
@@ -279,8 +461,23 @@ export function InterviewerToolsPanel({ roomId, token, submissions }: Interviewe
             )}
           </ul>
         </div>
-      ) : (
+      )}
+
+      {activeTab === 'rubric' && (
         <form className="interviewer-body stack" onSubmit={(e) => void handleSaveRubric(e)}>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={!aiAvailable || aiLoading || isFinished || notes.length === 0}
+            onClick={() => void handleSuggestRubric()}
+          >
+            {!aiAvailable
+              ? 'AI: unavailable'
+              : aiLoading
+                ? 'Analyzing Notes...'
+                : 'AI: Suggest Rubric from Notes'}
+          </button>
+
           {isFinished && (
             <p className="muted">Interview is marked finished. Rubric is read-only.</p>
           )}
@@ -322,6 +519,49 @@ export function InterviewerToolsPanel({ roomId, token, submissions }: Interviewe
             {savingRubric ? 'Saving...' : 'Save Rubric'}
           </button>
         </form>
+      )}
+
+      {activeTab === 'blueprint' && (
+        <div className="interviewer-body">
+          <form className="stack" onSubmit={(e) => void handleGenerateBlueprint(e)}>
+            <textarea
+              rows={5}
+              maxLength={MAX_AI_JD_CHARS}
+              placeholder="Paste a job description to get an AI-suggested interview blueprint (advice only)..."
+              value={jobDescription}
+              onChange={(e) => setJobDescription(e.target.value)}
+              required
+            />
+            <button type="submit" disabled={!aiAvailable || aiLoading}>
+              {!aiAvailable
+                ? 'AI: unavailable'
+                : aiLoading
+                  ? 'Generating Blueprint...'
+                  : 'AI: JD to Blueprint'}
+            </button>
+          </form>
+
+          {blueprint && (
+            <div className="ai-card" aria-label="AI JD blueprint">
+              <div className="sample-card-header">
+                <strong>AI-Generated Blueprint (Advice Only)</strong>
+              </div>
+              <p className="note-text">
+                <strong>Skills:</strong> {blueprint.skills.join(', ')}
+              </p>
+              <p className="note-text">
+                <strong>Difficulty Mix:</strong> Easy {blueprint.difficultyMix.easy} · Medium{' '}
+                {blueprint.difficultyMix.medium} · Hard {blueprint.difficultyMix.hard}
+              </p>
+              <p className="note-text">
+                <strong>Question Types:</strong> {blueprint.questionTypes.join(', ')}
+              </p>
+              <p className="note-text">
+                <strong>Guidance:</strong> {blueprint.notes}
+              </p>
+            </div>
+          )}
+        </div>
       )}
     </aside>
   );

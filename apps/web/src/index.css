@@ -647,6 +647,15 @@ textarea {
   background: #f59e0b;
 }
 
+.ai-card {
+  background: #172554;
+  border: 1px solid #3b82f6;
+  border-radius: 8px;
+  padding: 0.7rem 0.8rem;
+  display: grid;
+  gap: 0.4rem;
+}
+
 .btn-run {
   background: #10b981;
   color: #052e16;
